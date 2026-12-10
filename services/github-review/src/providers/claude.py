@@ -48,7 +48,7 @@ from ..provider import (
     classify_unavailable,
     parse_verdict,
 )
-from ..quota_rank import QuotaLedger, Window, window_kind
+from ..quota_rank import QuotaLedger, subscription_window, window_kind
 from ._agent_container import (
     WORKSPACE,
     container_name,
@@ -324,7 +324,9 @@ class ClaudeReviewProvider:
                 self._quota_ledger.record(
                     self._account,
                     kind,
-                    Window(reading.utilization, reading.resets_at, reading.observed_at),
+                    subscription_window(
+                        kind, reading.utilization, reading.resets_at, reading.observed_at
+                    ),
                 )
             return
 

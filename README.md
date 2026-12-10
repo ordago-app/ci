@@ -208,32 +208,64 @@ repos:
     review_mode: labeled                # only PRs labelled `ai-review`
 ```
 
-#### Ranking subscriptions by expiring credit (`quota_ranking`, optional)
+#### Ranking accounts by unspent budget (`quota_ranking`, optional)
 
-A subscription's weekly allowance expires at its reset whether it was spent or
-not. With `quota_ranking`, every review reorders the listed subscriptions among
-the chain slots they already hold, putting first the one that would lose the
-most weekly credit per hour left before its reset. Every other account keeps its
-place, so `[codex, claude-api, sub-a, sub-b]` can become
-`[codex, claude-api, sub-b, sub-a]` and never moves codex.
+Every account spends a budget that renews whether it was spent or not: a Claude
+subscription's or a Codex login's week, an API key's monthly credit. With
+`quota_ranking`, every review reorders the listed accounts, of any kind, among
+the chain slots they already hold, putting first the one furthest behind its
+budget's pace:
+
+    elapsed = 1 - (resets_at - now) / period_length     (clamped to 0..1)
+    slack   = elapsed - used_fraction
+
+A week 70% used with one day left has slack 6/7 - 0.70 ≈ 0.16; a credit
+untouched two-thirds through its cycle has slack ≈ 0.67 and goes first.
+Accounts not listed keep their place, so with `[claude-work, claude-personal]`
+listed, `[codex, claude-api, claude-work, claude-personal]` can become
+`[codex, claude-api, claude-personal, claude-work]` and never moves codex. List
+every account in the chain and the whole chain is ranked.
 
 ```yaml
 quota_ranking:
-  accounts: [claude-work, claude-personal]  # Claude subscriptions only, two or more
-  probe_at: ["07:00", "12:01", "17:02"]     # local times to read each account's quota
+  accounts: [codex, claude-api, claude-work, claude-personal]  # declared accounts, two or more
+  probe_at: ["07:00", "12:01", "17:02"]   # local times to read each account's quota
   timezone: Europe/Madrid
-  probe_model: claude-haiku-5-5             # the probe needs only response headers
+  probe_model: claude-haiku-5-5           # required if a subscription is listed
+  credits:                                # one per listed api_key account
+    claude-api: {monthly_usd: 200, renews_on_day: 21}
 ```
 
-The readings come from a one-token request per account at each `probe_at`
-time (a `claude setup-token` token cannot read the usage API), plus whatever the
-reviews themselves report. **Each probe opens that account's 5-hour window**, so
-set `probe_at` to when you want windows to open. An account above 95% of its
-week, or above 85% of a 5-hour window read in the last 15 minutes, moves last;
-one with no reading under a day old keeps its configured order behind the
-ranked ones. With no readings at all, as after a restart, reviews follow the
-configured chain exactly. `/status` shows the current order and the readings
-behind it under `quota_ranking`. The rules are in `src/quota_rank.py`.
+Where each kind's reading comes from:
+
+- **Claude subscription**: a one-token request at each `probe_at` time (a
+  `claude setup-token` token cannot read the usage API), plus whatever the
+  reviews themselves report. **Each probe opens that account's 5-hour window**,
+  so set `probe_at` to when you want windows to open. Period: 7 days.
+- **Codex**: the ChatGPT usage endpoint the codex CLI reads its own limits from,
+  with the login's access token. It costs nothing and opens no window, so it is
+  read at each `probe_at` time and every 15 minutes besides. The service never
+  refreshes the login to read it. Period: the window length the endpoint
+  reports (a week).
+- **Claude API key (prepaid credit)**: no balance API is available, so its use
+  is what this instance recorded spending on it since the cycle began
+  (`cost_usd` of its runs in the job store, so it survives a restart) over
+  `monthly_usd`. The cycle runs from local midnight of `renews_on_day` (1–28) to
+  the same day of the next month. **This under-counts** when the credit is
+  shared with anything this instance cannot see (other services, people, a
+  second reviewer instance) and when a run reports no cost. When the credit
+  runs dry, the API answers with a credit error and the failover chain moves on.
+
+An account at 95% or more of its period, or at 85% or more of a 5-hour window
+(Claude's or Codex's) read in the last 15 minutes, moves last. One with no
+reading under a day old keeps its configured order behind the ranked ones; with
+no readings at all, as after a restart, reviews follow the configured chain
+exactly. The config is refused at startup if it lists an undeclared account, an
+api_key account without a `credits` entry, a subscription without
+`probe_model`, or a `credits` entry for anything but a listed api_key account.
+`/status` shows, under `quota_ranking`, the current `order` and per account its
+`kind`, `used`, `elapsed`, `slack`, `standing` (`usable`, `full` or `unknown`),
+`reading_age_seconds` and raw `windows`. The rules are in `src/quota_rank.py`.
 
 Órdago's, with a second person's key added by config alone:
 

@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from src.config import ConfigError
-from src.main import build_providers, required_env
+from src.main import build_providers, required_env, start_quota_probes
 from src.provider import ProviderUnavailable
 from src.providers.claude import ClaudeReviewProvider
 from src.providers.codex import CodexReviewProvider
 from src.quota_rank import QuotaLedger
 
-from tests.helpers import write_config
+from tests.helpers import account, write_config
 
 from .test_provider_claude import _docker, job
 
@@ -108,3 +109,39 @@ def test_required_env_fails_loudly(value: str | None) -> None:
     environ = {} if value is None else {"PROJECTS_ROOT": value}
     with pytest.raises(ConfigError, match="PROJECTS_ROOT"):
         required_env(environ, "PROJECTS_ROOT")
+
+
+def test_ranking_starts_the_probe_and_free_read_threads(tmp_path: Path) -> None:
+    config = write_config(
+        tmp_path,
+        {"homelab": {"providers": ["codex", "claude-a", "claude-b"]}},
+        accounts={
+            "codex": {"kind": "codex", "credential": {"file": str(tmp_path / "missing.json")}},
+            "claude-a": account("claude-a"),
+            "claude-b": account("claude-b"),
+        },
+        quota_ranking={
+            "accounts": ["codex", "claude-a", "claude-b"],
+            "probe_at": ["07:00"],
+            "timezone": "UTC",
+            "probe_model": "claude-haiku-test",
+        },
+    )
+    stop = threading.Event()
+    stop.set()
+
+    threads = start_quota_probes(config, environ={}, quota_ledger=QuotaLedger(), stop=stop)
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert [t.name for t in threads] == ["quota-probes", "quota-free-reads"]
+    assert not any(t.is_alive() for t in threads)
+
+
+def test_no_ranking_starts_no_thread(tmp_path: Path) -> None:
+    config = write_config(tmp_path)
+
+    assert (
+        start_quota_probes(config, environ={}, quota_ledger=QuotaLedger(), stop=threading.Event())
+        == []
+    )

@@ -27,6 +27,7 @@ from src.provider import (
 )
 from src.providers._agent_container import INSTANCE_LABEL, PROMPT_PATH
 from src.providers.claude import DIFF_PATH, ClaudeReviewProvider, review_prompt
+from src.quota_rank import WEEK_SECONDS, QuotaLedger
 
 TIMEOUT = 30 * 60
 IMAGE = "ordago-ci/claude-review:test"
@@ -533,6 +534,42 @@ def test_quota_is_captured_from_a_normal_review(tmp_path: Path) -> None:
     assert reading.limit_type == "overage"
     assert reading.status == "allowed_warning"
     assert reading.resets_at == 1790812800
+
+
+def test_a_weekly_event_reaches_the_ranking_ledger_as_a_week_long_period(tmp_path: Path) -> None:
+    weekly_event = {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed",
+            "resetsAt": 1790812800,
+            "rateLimitType": "seven_day",
+            "utilization": 0.4,
+        },
+    }
+    raw = _docker()
+    container = MagicMock()
+    container.exec_run.return_value = MagicMock(
+        exit_code=0, output=_stream(weekly_event, RESULT_EVENT).encode()
+    )
+    raw.containers.get.return_value = container
+    ledger = QuotaLedger()
+    provider = ClaudeReviewProvider(
+        account="claude-work",
+        settings=_settings(),
+        docker_client=raw,
+        worktrees=MagicMock(),
+        projects_root=tmp_path / "projects",
+        image=IMAGE,
+        instance="test",
+        environ={"WORK_TOKEN": "sk-ant-oat01-x"},
+        quota_ledger=ledger,
+    )
+
+    provider.run_review(SessionRef(id="3", container="c", worktree=tmp_path), "p", 60)
+
+    window = ledger.windows("claude-work")["period"]
+    assert (window.utilization, window.resets_at) == (0.4, 1790812800)
+    assert window.length_seconds == WEEK_SECONDS
 
 
 def test_no_utilization_reported_is_not_zero_percent(tmp_path: Path) -> None:

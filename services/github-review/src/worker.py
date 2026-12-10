@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import ReviewConfig
+from .config import QuotaRanking, ReviewConfig
 from .job_store import InterruptedOutcome, JobStatus, ReviewJob, ReviewJobStore
 from .poller import CiGreenCache, ReviewPoller
 from .prompt import PreviousRound, build_review_prompt
@@ -19,7 +19,7 @@ from .provider import (
     ReviewResult,
     run_cost,
 )
-from .quota_rank import QuotaLedger, order_chain, rank
+from .quota_rank import QuotaBook, QuotaLedger, account_kind, assess, order_chain, rank
 
 _log = logging.getLogger(__name__)
 
@@ -196,28 +196,40 @@ class ReviewWorker:
 
     def review_chain(self, providers: list[str]) -> list[str]:
         """The order this review tries accounts in: the configured chain, with the
-        `quota_ranking` subscriptions reordered by expiring weekly credit."""
+        `quota_ranking` accounts reordered by how far behind their pace each is."""
         ranking = self._config.quota_ranking
         if ranking is None:
             return list(providers)
-        return order_chain(providers, ranking.accounts, self._quota_ledger, time.time())
+        return order_chain(providers, ranking.accounts, self._quota_book(ranking), time.time())
+
+    def _quota_book(self, ranking: QuotaRanking) -> QuotaBook:
+        return QuotaBook(
+            self._quota_ledger,
+            credits=ranking.credits,
+            timezone=ranking.timezone,
+            spend=self._store.cost_since,
+        )
 
     def quota_ranking(self) -> dict[str, object] | None:
-        """For /status: each ranked account's last windows and the order they rank in now."""
+        """For /status: the order the ranked accounts take now, and why."""
         ranking = self._config.quota_ranking
         if ranking is None:
             return None
+        book = self._quota_book(ranking)
+        now = time.time()
+        accounts: dict[str, object] = {}
+        for name in ranking.accounts:
+            windows = book.windows(name, now)
+            accounts[name] = {
+                "kind": account_kind(self._config.accounts[name]),
+                **assess(windows, now).as_dict(now),
+                "windows": {kind: window.as_dict() for kind, window in windows.items()},
+            }
         return {
-            "order": rank(ranking.accounts, self._quota_ledger, time.time()),
+            "order": rank(ranking.accounts, book, now),
             "probe_at": ranking.probe_at,
             "timezone": ranking.timezone,
-            "accounts": {
-                name: {
-                    kind: window.as_dict()
-                    for kind, window in self._quota_ledger.windows(name).items()
-                }
-                for name in ranking.accounts
-            },
+            "accounts": accounts,
         }
 
     def is_degraded(self, repo: str, used: str | None) -> bool:
