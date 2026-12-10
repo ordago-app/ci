@@ -20,7 +20,7 @@ from .provider import ReviewProvider
 from .providers._agent_container import reap_review_containers
 from .providers.claude import ClaudeReviewProvider
 from .providers.codex import CodexReviewProvider
-from .quota_rank import QuotaLedger, QuotaProber, run_probes
+from .quota_rank import QuotaLedger, QuotaProber, run_free_reads, run_probes
 from .worker import ReviewWorker
 
 
@@ -88,23 +88,29 @@ def start_quota_probes(
     environ: Mapping[str, str],
     quota_ledger: QuotaLedger,
     stop: threading.Event,
-) -> threading.Thread | None:
-    """The thread that reads the ranked subscriptions' quota at `probe_at`, if any."""
+) -> list[threading.Thread]:
+    """The threads that read the ranked accounts' quota: every account at
+    `probe_at`, and the free ones (Codex) every 15 minutes besides."""
     ranking = config.quota_ranking
     if ranking is None:
-        return None
-    accounts = {name: config.accounts[name] for name in ranking.accounts}
+        return []
     prober = QuotaProber(
-        accounts={n: a for n, a in accounts.items() if isinstance(a, ClaudeAccount)},
+        accounts={name: config.accounts[name] for name in ranking.accounts},
         ledger=quota_ledger,
         model=ranking.probe_model,
         environ=environ,
     )
-    thread = threading.Thread(
-        target=run_probes, args=(ranking, prober, stop), name="quota-probes", daemon=True
-    )
-    thread.start()
-    return thread
+    threads = [
+        threading.Thread(
+            target=run_probes, args=(ranking, prober, stop), name="quota-probes", daemon=True
+        ),
+        threading.Thread(
+            target=run_free_reads, args=(prober, stop), name="quota-free-reads", daemon=True
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    return threads
 
 
 def main() -> None:

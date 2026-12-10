@@ -564,6 +564,18 @@ def test_spend_is_kept_per_account_and_unpriced_runs_are_counted_apart(tmp_path:
     assert store.runs_for("o/r", 1) == 4
 
 
+def test_cost_since_sums_one_accounts_priced_runs_in_the_window(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    job = store.enqueue("o/r", "r", "api", 1, "a" * 40, "b" * 40)
+    store.record_provider_run(job.id, "api", 0.5)
+    store.record_provider_run(job.id, "api", None)
+    store.record_provider_run(job.id, "other", 9.0)
+
+    assert store.cost_since("api", 0) == 0.5
+    assert store.cost_since("api", time.time() + 60) == 0.0
+    assert store.cost_since("nobody", 0) == 0.0
+
+
 def test_the_run_ledger_is_added_to_a_db_that_predates_it(tmp_path: Path) -> None:
     path = tmp_path / "jobs.db"
     ReviewJobStore(path).init()

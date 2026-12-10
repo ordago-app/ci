@@ -525,6 +525,17 @@ class ReviewJobStore:
             for row in rows
         ]
 
+    def cost_since(self, account: str, since: float) -> float:
+        """What `account`'s runs reported spending since `since`. Unpriced runs add
+        nothing, so this is a floor on the real spend."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0) FROM review_runs "
+                "WHERE account = ? AND finished_at >= ?",
+                (account, since),
+            ).fetchone()
+        return float(row[0])
+
     def runs_for(self, repo: str, pr_number: int) -> int:
         """Provider invocations on this PR, whatever came of them — the spend the run cap bounds.
 

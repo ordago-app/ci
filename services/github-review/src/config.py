@@ -195,20 +195,34 @@ class Limits(_Strict):
     stuck_running_seconds: int = Field(default=10800, ge=1)
 
 
+class Credit(_Strict):
+    """An API-key account's prepaid credit: what it may spend per cycle, and when
+    the cycle renews (local midnight of that day of the month, in
+    `quota_ranking.timezone`). 28 at most, so every month has the day."""
+
+    monthly_usd: float = Field(gt=0)
+    renews_on_day: int = Field(ge=1, le=28)
+
+
 class QuotaRanking(_Strict):
-    """Which subscriptions the reviewer reorders by expiring weekly credit, and
-    when it reads their quota (see quota_rank.py).
+    """Which accounts the reviewer reorders by how far behind their budget's pace
+    they are, and when it reads their quota (see quota_rank.py).
 
-    Each probe is a one-token request that opens the account's 5-hour window,
-    so `probe_at` should be the times the operator wants windows to open."""
+    Each Claude subscription probe is a one-token request that opens the
+    account's 5-hour window, so `probe_at` should be the times the operator
+    wants windows to open. Codex accounts are read then too, and every 15
+    minutes besides, since reading them costs nothing."""
 
-    # Claude subscription accounts only: an API key has no weekly window, and
-    # codex reports no quota. Their slots in a chain never move.
+    # Any declared accounts. The slots in a chain of accounts not listed never move.
     accounts: list[str] = Field(min_length=2)
     probe_at: list[str] = Field(min_length=1)
     timezone: str = Field(min_length=1)
     # The cheapest model the subscriptions serve: the probe needs only headers.
-    probe_model: str = Field(min_length=1)
+    # Required when a subscription is listed, unused otherwise.
+    probe_model: str | None = Field(default=None, min_length=1)
+    # One per listed api_key account, which has no quota to read: its use is
+    # this instance's own recorded spend over the cycle's budget.
+    credits: dict[str, Credit] = Field(default_factory=dict)
 
     @field_validator("accounts")
     @classmethod
@@ -233,6 +247,43 @@ class QuotaRanking(_Strict):
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(f"unknown timezone {value!r}") from exc
         return value
+
+
+def _is_api_key(account: ClaudeAccount | CodexAccount | None) -> bool:
+    return isinstance(account, ClaudeAccount) and account.auth == "api_key"
+
+
+def _check_ranking(
+    ranking: QuotaRanking, accounts: Mapping[str, ClaudeAccount | CodexAccount], source: str
+) -> None:
+    """Each listed account is declared and has a way to be read: a subscription
+    a probe model, an api_key account a credit, and a credit an account to fund."""
+    for name in ranking.accounts:
+        ranked = accounts.get(name)
+        if ranked is None:
+            raise ConfigError(
+                f"{source}: quota_ranking names {name!r}, which is not a declared account"
+            )
+        if _is_api_key(ranked) and name not in ranking.credits:
+            raise ConfigError(
+                f"{source}: quota_ranking lists api_key account {name!r}, which needs a "
+                "quota_ranking.credits entry: its credit has no balance to read"
+            )
+        if (
+            isinstance(ranked, ClaudeAccount)
+            and ranked.auth == "subscription"
+            and ranking.probe_model is None
+        ):
+            raise ConfigError(
+                f"{source}: quota_ranking lists subscription {name!r}, so it needs "
+                "probe_model to read it with"
+            )
+    for name in ranking.credits:
+        if name not in ranking.accounts or not _is_api_key(accounts.get(name)):
+            raise ConfigError(
+                f"{source}: quota_ranking.credits names {name!r}, which is not an api_key "
+                "account listed in quota_ranking.accounts"
+            )
 
 
 class _RawConfig(_Strict):
@@ -283,14 +334,7 @@ class ReviewConfig:
                     )
                 logins[login] = name
         if raw.quota_ranking is not None:
-            for name in raw.quota_ranking.accounts:
-                ranked = raw.accounts.get(name)
-                if not isinstance(ranked, ClaudeAccount) or ranked.auth != "subscription":
-                    raise ConfigError(
-                        f"{source}: quota_ranking names {name!r}, which is not a declared "
-                        "Claude subscription account; only subscriptions have a weekly "
-                        "window to rank by"
-                    )
+            _check_ranking(raw.quota_ranking, raw.accounts, source)
 
         repos: dict[str, RepoPolicy] = {}
         for name, repo in raw.repos.items():
