@@ -1,5 +1,8 @@
 # 32. Review-aware admission binds through a per-run runner label
 
+**Summary:** Jobs pinned to their run by a run-id label are admitted by their head's review state; a rejected head's queued runs are cancelled only under lane pressure.
+**Binds:** services/ci-controller/src/admission.py, services/ci-controller/src/review_client.py, services/ci-controller/tests/test_review_contract.py
+
 Date: 2026-10-17
 
 ## Status

@@ -1,5 +1,8 @@
 # 17. The CI lane host is an opt-in VM, not a WSL distro
 
+**Summary:** The second lane host is an opt-in VM with hard CPU/RAM/disk caps, off unless lent, never a WSL distro driven by Windows scripts.
+**Binds:** services/ci-lane-host/**, roles/ci_lane_host/**
+
 Date: 2026-08-09
 
 ## Status

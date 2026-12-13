@@ -1,5 +1,8 @@
 # 23. A remote lane host reclaims its own workspaces
 
+**Summary:** Remote lane hosts use work_dir_mode volume, so a workspace dies with its lane; bind mode stays only where workspace placement on a chosen disk matters.
+**Binds:** services/ci-controller/src/config.py, services/ci-controller/src/docker_adapter.py, services/ci-lane-host/prune-lanes.sh
+
 Date: 2026-08-10
 
 ## Status

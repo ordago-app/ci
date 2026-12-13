@@ -60,7 +60,10 @@ over another org's placement, it is wrong regardless of how much simpler it look
   and 0032 when the controller code was reconciled on 2026-11-07) so that history,
   incidents and cross-references still resolve. This repo's own series starts at **0100**, which
   is why there is a gap: the two repos can then never collide as both keep
-  numbering.
+  numbering. Each decision opens with a `**Summary:**`/`**Binds:**`/`**Recheck:**` block;
+  [`docs/decisions/_index.md`](docs/decisions/_index.md) is generated from those blocks by
+  `node ~/githubs/agent-skills/scripts/decisions-index.js` (never edited by hand) and is
+  read before proposing anything in an area.
 - [`docs/incidents/`](docs/incidents/) — postmortems. Read these before changing
   reaping, admission or health-check behaviour; most of the non-obvious code here
   exists because of one of them.

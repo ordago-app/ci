@@ -1,5 +1,7 @@
 # 0100 — One scheduler, one ledger
 
+**Summary:** Exactly one credential-free scheduler holds one ledger and one events table for the whole pool; distributed admission is a non-goal.
+**Binds:** services/ci-controller/src/scheduler.py, services/ci-controller/src/ledger.py
 **Status:** accepted
 **Date:** 2026-08-26
 

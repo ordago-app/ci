@@ -1,5 +1,7 @@
 # 0026 — CI traffic runs on a dedicated fabric tailnet
 
+**Summary:** CI traffic runs on a dedicated fabric tailnet through sidecars; a lane host publishes no proxy port, and the ACL is generated from allowed_orgs.
+**Binds:** scripts/gen_tailscale_acl.py, scripts/ci_fabric_join.sh, services/ci-lane-host/compose.yml
 **Status:** accepted
 **Date:** 2026-08-25
 

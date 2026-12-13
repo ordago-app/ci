@@ -1,5 +1,8 @@
 # 27. Admitting the largest queued job first
 
+**Summary:** Admission offers capacity to the largest queued job first (first-fit decreasing); no drain mode holds capacity for a starved job.
+**Binds:** services/ci-controller/src/admission.py
+
 Date: 2026-09-02
 
 ## Status

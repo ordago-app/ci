@@ -1,5 +1,7 @@
 # 0101 — Host RAM holds live in the scheduler
 
+**Summary:** An operator reserves host RAM with a named, TTL-bound hold kept in the scheduler; it is charged like a lane, always names a host and never evicts lanes.
+**Binds:** services/ci-controller/src/holds.py, services/ci-controller/src/hold_cli.py
 **Status:** accepted
 **Date:** 2026-11-23
 

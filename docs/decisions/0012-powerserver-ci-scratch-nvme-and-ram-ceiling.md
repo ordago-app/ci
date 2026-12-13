@@ -1,5 +1,7 @@
 # 12. powerserver CI scratch on NVMe; RAM is a dead-end
 
+**Summary:** CI scratch lives on NVMe, this host's RAM is never upgraded (replace the box instead), and disk_budget_gb must track the mounted disk's size.
+
 Date: 2026-06-26
 
 ## Status

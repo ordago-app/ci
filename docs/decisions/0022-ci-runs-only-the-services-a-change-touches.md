@@ -1,5 +1,7 @@
 # 22. CI runs only the services a change touches
 
+**Summary:** On a self-hosted pool, CI runs only the services a diff touches, chosen by one gating job, and fails open to every service on any doubt.
+
 Date: 2026-08-10
 
 ## Status

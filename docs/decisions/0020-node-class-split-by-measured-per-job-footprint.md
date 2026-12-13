@@ -1,5 +1,8 @@
 # 20. Splitting the node class by measured per-job footprint
 
+**Summary:** node splits into node_small, node and node_heavy by measured per-job peak RAM; a re-adopted lane keeps its class, an unknown class reserves the largest.
+**Binds:** services/ci-controller/src/docker_adapter.py, services/ci-controller/src/config.py
+
 Date: 2026-08-09
 
 ## Status

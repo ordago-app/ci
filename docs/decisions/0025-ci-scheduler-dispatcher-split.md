@@ -1,5 +1,8 @@
 # 25. Split `ci-controller` into a scheduler and a dispatcher along the credential line
 
+**Summary:** The controller splits along the credential line: a credential-free scheduler owns ledger and placement; dispatchers hold the App key and spawn lanes.
+**Binds:** services/ci-controller/src/scheduler*.py, services/ci-controller/src/main.py, services/ci-controller/compose.yml
+
 Date: 2026-08-24
 
 ## Status

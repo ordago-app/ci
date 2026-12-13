@@ -1,5 +1,8 @@
 # 15. CI capacity model: multi-gate admission, measured reserves, and a generated report
 
+**Summary:** Admission records every binding gate; reserves track measured p90 peak, never lowered toward p50; a capacity-gate change must cite the ci-bench report.
+**Binds:** services/ci-controller/src/admission.py, services/ci-controller/src/ci_bench.py
+
 Date: 2026-08-08
 
 ## Status

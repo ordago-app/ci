@@ -1,5 +1,8 @@
 # 18. A CI lane is attributed to the job it runs, and idle lanes are reclaimed on demand
 
+**Summary:** A lane's job is observed from GitHub, not predicted; a lane is torn down only once GitHub confirms it idle or absent; idle lanes are reaped on demand.
+**Binds:** services/ci-controller/src/controller.py, services/ci-controller/src/github_adapter.py, services/ci-controller/src/models.py
+
 Date: 2026-08-09
 
 ## Status
