@@ -127,6 +127,14 @@ Test coverage is a required gate, not a preference:
   or config bumps with no logic, and pure renames/moves already covered by
   existing tests. Say so explicitly rather than inventing a gap.
 
+Past decisions are a gate too, where the repo records them:
+- if `docs/decisions/_index.md` exists, read the rows whose `Binds` globs match a
+  changed file, and open those decisions
+- a change that contradicts one is a REQUEST_CHANGES finding, unless the PR body
+  says it revisits that decision and why; name the decision file
+- a decision whose facts the change makes untrue (a moved path, a renamed
+  symbol) is a non-blocking note asking to update it
+
 Work from the diff, not by re-running CI:
 - the diff to review is below; read surrounding code only where it needs it.
   `git` works in /workspace (`git diff {base_sha[:12]}...HEAD -- <path>`)
