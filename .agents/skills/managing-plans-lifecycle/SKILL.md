@@ -252,7 +252,7 @@ When moving into `soak/`: record exact evidence in the plan body (env, marker pa
 
    **Default to deleting outright.** Most shipped plans warrant no durable doc at all. Do not write a decision doc to summarise a completed plan, and never when the *why* is already recoverable from git, a closed issue, an upstream source, or an existing decision. A decision doc nobody needs is debt.
 
-2. If anything was kept, write it using an ADR-lite shape — **Context / Decision / Rejected alternative / What this binds / Revisit-when** (match existing files in the target folder). Keep it short — one decision per file, focused on *why* not *what*. Operational step-by-step procedures belong in a skill or `ops/`, not in `decisions/`.
+2. If anything was kept, write it using an ADR-lite shape — **Context / Decision / Rejected alternative / What this binds / Revisit-when** (match existing files in the target folder). Open it with the metadata block (`**Summary:**`, optional `**Binds:**` and `**Recheck:**`) and regenerate the index, as `maintaining-decisions` defines. Keep it short — one decision per file, focused on *why* not *what*. Operational step-by-step procedures belong in a skill or `ops/`, not in `decisions/`.
 
 3. **Delete** the plan file: `git rm docs/plans/ongoing/<topic>.md`. Do not move it to a `done/` folder. Do not keep it "for reference." Code is the reference.
 
@@ -266,7 +266,7 @@ When asked "what's in flight" or "what plans do we have":
 2. `ls docs/plans/ongoing/soak/` — done, waiting on elapsed time (where the repo uses it).
 3. `ls docs/plans/ready/` — what's queued.
 4. `ls docs/plans/ideas/` — what's been proposed.
-5. `ls docs/decisions/` — what's already been decided and shipped (durable record).
+5. `docs/decisions/_index.md` (or `ls docs/decisions/`) — what's already been decided and shipped (durable record).
 
 Don't grep for completion via checkboxes. Folder location is authoritative.
 

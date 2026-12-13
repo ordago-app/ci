@@ -11,12 +11,12 @@ Tool-specific permissions, hooks and MCP configuration remain tool-specific.
 
 ## Upstream skills
 
-The skill `managing-plans-lifecycle` is an unmodified copy from
-[agent-plans](https://github.com/alvaro-francisco-gil/agent-plans/tree/ae4235530d9d199372a373d01a977aba63ce1d59),
-version 3.0.0, commit `ae4235530d9d199372a373d01a977aba63ce1d59`.
+The skills `managing-plans-lifecycle` and `maintaining-decisions` are unmodified copies from
+[agent-plans](https://github.com/alvaro-francisco-gil/agent-plans/tree/397e3c776df62069e9d22cfd34fbfcd9d9df505e),
+version 3.1.0, commit `397e3c776df62069e9d22cfd34fbfcd9d9df505e`.
 The MIT licence is in `skills/LICENSE.agent-plans`.
 
-Refresh it with the workspace's `vendor-agent-plans.py`, never by hand, and do not fork its
+Refresh them with the workspace's `vendor-agent-plans.py`, never by hand, and do not fork its
 instructions locally: repository-specific policy belongs in `AGENTS.md`. This copy replaces
 a plans-lifecycle plugin install; if you also installed that plugin globally, disable it for
 this project to avoid exposing two copies.
