@@ -207,3 +207,11 @@ def test_a_rebased_later_round_gets_the_full_diff_again() -> None:
     assert "rebased or force-pushed" in prompt
     assert "Pushed since" not in prompt
     assert "b/whole_pr.py" in prompt
+
+
+def test_code_review_checks_the_repos_recorded_decisions() -> None:
+    from src.prompt import _code_task
+
+    task = _code_task("a" * 40)
+    assert "docs/decisions/_index.md" in task
+    assert "contradicts" in task and "REQUEST_CHANGES" in task
