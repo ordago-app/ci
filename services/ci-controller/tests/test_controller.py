@@ -1,11 +1,12 @@
 import itertools
 import logging
 from collections import defaultdict
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
 from src.admission import evaluate
-from src.config import ControllerConfig
+from src.config import ControllerConfig, PriorityRule
 from src.controller import ATTRIBUTION_WARN_AFTER, Controller
 from src.docker_adapter import LaneInfo
 from src.github_adapter import JobLookup, RunnerInfo, RunnerList
@@ -2269,3 +2270,20 @@ def test_a_tick_admits_to_an_elastic_host_only_within_its_offer(
         (defer,) = [d for d in decisions if isinstance(d, DeferDecision)]
         assert BUDGET_FULL in defer.reasons
         adapters["desktop"].spawn.assert_not_called()
+
+
+def test_status_names_the_priority_of_each_deferred_job(write_config) -> None:
+    ctrl, github = _contended(write_config, extra_lanes_mb=11500)
+    ctrl.config.priority_rules = [
+        PriorityRule(level="urgent", project="homelab", workflows=["Deploy"])
+    ]
+    queued = [replace(job, workflow="Deploy") for job in github.list_queued_jobs(HOMELAB)]
+    github.list_queued_jobs.side_effect = lambda repo: [j for j in queued if j.repo == repo]
+
+    ctrl.tick()
+
+    # Job 1's head has changes requested, so the rule does not lift it.
+    assert {d["job_id"]: d["priority"] for d in ctrl.status()["deferred"]} == {
+        1: "normal",
+        2: "urgent",
+    }

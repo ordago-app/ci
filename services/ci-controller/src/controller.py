@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
-from src.admission import host_pressure_binds, ram_budget_mb
+from src.admission import host_pressure_binds, job_priority, ram_budget_mb
 from src.config import ControllerConfig, HostConfig
 from src.docker_adapter import DockerPool, LaneInfo, RunnerImageMissing
 from src.github_adapter import RUNS_SCAN_LIMIT, GitHubAdapter
@@ -1132,6 +1132,8 @@ class Controller:
                     "job_name": d.job.job_name,
                     # The head's review state; null when github-review has none for it.
                     "review": d.job.review,
+                    # The level that ordered it (docs/decisions/0102).
+                    "priority": job_priority(d.job, d.class_name, self.config),
                     # The closest host, i.e. whose gates `reasons` describes. None for the
                     # non-capacity defers, which belong to no host — same rule as the event.
                     "host": d.host,

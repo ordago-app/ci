@@ -10,7 +10,15 @@ from src.scheduler_models import (
 
 
 def test_admit_decision_round_trips():
-    job = QueuedJob(job_id=7, repo="o/r", labels=["ordago-ci"], workflow="ci", job_name="build")
+    job = QueuedJob(
+        job_id=7,
+        repo="o/r",
+        labels=["ordago-ci"],
+        workflow="ci",
+        job_name="build",
+        branch="release/1.0",
+        queued_at=100.5,
+    )
     decision = AdmitDecision(
         job=job, class_name="light", ram_mb=700, needs_kvm=False, host="powerserver"
     )

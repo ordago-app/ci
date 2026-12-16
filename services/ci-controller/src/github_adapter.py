@@ -91,6 +91,15 @@ class JobLookup:
     complete: bool
 
 
+def _epoch(timestamp: object) -> float | None:
+    """A GitHub timestamp as epoch seconds; None when absent or unreadable. It only
+    orders the queue, so a bad one must not cost the repo its whole listing."""
+    try:
+        return dt.datetime.fromisoformat(str(timestamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 class GitHubAdapter:
     def __init__(
         self,
@@ -242,6 +251,8 @@ class GitHubAdapter:
                             job_name=str(job.get("name") or ""),
                             run_id=int(run["id"]),
                             head_sha=str(run["head_sha"]),
+                            branch=run.get("head_branch"),
+                            queued_at=_epoch(job.get("created_at")),
                         )
                     )
         return jobs

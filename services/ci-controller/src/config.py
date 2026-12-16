@@ -3,10 +3,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 
 class ConfigError(ValueError):
@@ -75,6 +84,41 @@ class ReviewAdmission(BaseModel):
     cheap_classes: list[str]
     session_host: str
     session_ram_mb: int = Field(gt=0)
+
+
+PriorityLevel = Literal["urgent", "high", "normal"]
+
+
+class PriorityRule(BaseModel):
+    """Which of a project's jobs go ahead of the rest (docs/decisions/0102).
+
+    A job matches when its workflow name is in `workflows` AND its branch matches a
+    `branches` glob; an omitted list matches anything, but not both may be omitted.
+    `except_classes` carves job classes out. Unknown keys are refused: a misspelt
+    `branches` would otherwise silently widen the rule to every branch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    level: Literal["urgent", "high"]
+    project: str
+    workflows: list[str] = []
+    branches: list[str] = []
+    except_classes: list[str] = []
+
+    @model_validator(mode="after")
+    def _selects_something(self) -> PriorityRule:
+        if not self.workflows and not self.branches:
+            raise ValueError("a priority rule needs `workflows` or `branches`")
+        return self
+
+    def matches(self, workflow: str, branch: str | None, class_name: str) -> bool:
+        if class_name in self.except_classes:
+            return False
+        if self.workflows and workflow not in self.workflows:
+            return False
+        return not self.branches or (
+            branch is not None and any(fnmatchcase(branch, glob) for glob in self.branches)
+        )
 
 
 class Mount(BaseModel):
@@ -228,6 +272,8 @@ class ControllerConfig(BaseModel):
     classes: dict[str, JobClass]
     repos: list[RepoConfig]
     review_admission: ReviewAdmission
+    # First match wins; no rules means every job is `normal`.
+    priority_rules: list[PriorityRule] = []
     # A lane that boots into an empty queue (its job was cancelled during the 20-30s boot)
     # holds its full reserve until some later job happens to match it. Reaping it trades
     # warm capacity for budget, so it is only worth doing when something is actually waiting.
@@ -286,6 +332,15 @@ class ControllerConfig(BaseModel):
                 raise ValueError(
                     f"review_admission.cheap_classes references unknown class '{class_name}'"
                 )
+        projects = {repo.project for repo in self.repos}
+        for rule in self.priority_rules:
+            if rule.project not in projects:
+                raise ValueError(f"priority_rules references unknown project '{rule.project}'")
+            for class_name in rule.except_classes:
+                if class_name not in self.classes:
+                    raise ValueError(
+                        f"priority_rules.except_classes references unknown class '{class_name}'"
+                    )
         session_host = self.review_admission.session_host
         if session_host not in (set(self.hosts) or {self.default_host}):
             raise ValueError(f"review_admission.session_host '{session_host}' is not a host")
@@ -349,3 +404,15 @@ class ControllerConfig(BaseModel):
         if "self-hosted" in labels:
             return self.default_class
         return None
+
+    def priority_for(
+        self, repo: str, workflow: str, branch: str | None, class_name: str | None
+    ) -> PriorityLevel:
+        """The level of the first rule that matches, else `normal`."""
+        project = next((r.project for r in self.repos if r.repo == repo), None)
+        if project is None or class_name is None:
+            return "normal"
+        for rule in self.priority_rules:
+            if rule.project == project and rule.matches(workflow, branch, class_name):
+                return rule.level
+        return "normal"
