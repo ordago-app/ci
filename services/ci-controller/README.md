@@ -95,11 +95,11 @@ priority_rules:            # the first matching rule wins
 ```
 
 A job must match both `workflows` and `branches` when a rule gives both. Only jobs pinned
-to their run get a level, and a head with changes requested never does. Priority only
+to their run get a level; a fork's head or one with changes requested does not. Priority only
 orders: it evicts no lane and holds no capacity back, so a job needing most of a host can
 still wait while smaller ones run. Workflow names are matched as text, so renaming a
-workflow silently drops its priority. `deferred[].priority` in `/status` shows the level
-each waiting job got.
+workflow silently drops its priority. `deferred[].priority` in `/status` shows each
+waiting job's level, null where the defer names no class.
 
 ## Review-aware admission
 
@@ -116,7 +116,7 @@ While another job waits for a lane, rejected heads' runs with no job in progress
 lane held by the controller are cancelled (`cancel` events in `metrics.db`). Needs the
 runner App's Actions: write.
 
-github-review unreachable: jobs admit untiered, largest-first, with an ERROR log and
+github-review unreachable: jobs admit without review ranks, with an ERROR log and
 `review_state_reachable: false` in `/status`. Never a stall.
 
 Review containers (`claude-review-*`, `codex-review-*`) on `session_host` are counted

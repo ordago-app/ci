@@ -724,6 +724,33 @@ def test_queued_jobs_carry_their_branch_and_age() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("head", "from_fork"),
+    [({"full_name": "o/r"}, False), ({"full_name": "stranger/r"}, True), (None, True)],
+)
+@respx.mock
+def test_queued_jobs_know_whether_their_head_is_a_fork(head, from_fork) -> None:
+    """A deleted fork reads as null, and must not pass for the repo's own branch."""
+    _mock_token()
+    run = {
+        "id": 5,
+        "head_sha": "cafe",
+        "head_branch": "main",
+        "repository": {"full_name": "o/r"},
+        "head_repository": head,
+    }
+    respx.get("https://api.github.com/repos/o/r/actions/runs").mock(
+        return_value=httpx.Response(200, json={"workflow_runs": [run]})
+    )
+    respx.get("https://api.github.com/repos/o/r/actions/runs/5/jobs").mock(
+        return_value=httpx.Response(200, json={"jobs": [{"id": 1, "status": "queued"}]})
+    )
+
+    (job,) = GitHubAdapter(app_id="9", private_key_pem=TEST_KEY).list_queued_jobs("o/r")
+
+    assert job.from_fork is from_fork
+
+
 @respx.mock
 def test_cancel_queued_run_cancels_a_pending_run_none_of_whose_jobs_started() -> None:
     _mock_token()

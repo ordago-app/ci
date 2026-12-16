@@ -53,6 +53,10 @@ sweep, about every 10 minutes, that does not trust the listing:
    sightings confirm the rerun is always safe. A rerun restarts the whole run and needs the
    GitHub App's `actions: write`.
 
+The sweep does not cover a second way to miss a run: `list_queued_jobs` reads one page of
+50 runs per waiting status, newest first, so a deeper backlog hides its oldest runs. Read
+further pages in the same change.
+
 ## Not in scope
 
 Why GitHub's listing drops a run. That is GitHub's side; the sweep only has to notice it.

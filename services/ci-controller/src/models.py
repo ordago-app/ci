@@ -85,6 +85,9 @@ class QueuedJob:
     head_sha: str | None = None
     # The run's head branch: what a priority rule's `branches` matches.
     branch: str | None = None
+    # The head lives in another repository: its author may not push here, yet picks the
+    # branch name and workflow name that priority rules match.
+    from_fork: bool = False
     # Epoch seconds GitHub created the job. Orders jobs of equal rank and size oldest
     # first; None (an unreadable timestamp) sorts after every known age.
     queued_at: float | None = None

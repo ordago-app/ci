@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import FastAPI, HTTPException, Path, Response
 
 from src.host_stats import HostStats
-from src.models import AdmitDecision, QueuedJob
+from src.models import AdmitDecision
 from src.scheduler import LocalScheduler
 from src.scheduler_models import (
     AdoptRequest,
@@ -21,6 +21,7 @@ from src.scheduler_models import (
     decision_from_wire,
     decision_to_wire,
     hold_to_wire,
+    job_from_wire,
     reservation_from_wire,
     reservation_to_wire,
 )
@@ -38,7 +39,7 @@ def create_scheduler_app(scheduler: LocalScheduler) -> FastAPI:
 
     @app.post("/plan", response_model=PlanResponse)
     async def plan(req: PlanRequest) -> PlanResponse:
-        jobs = [QueuedJob(**j) for j in req.jobs]
+        jobs = [job_from_wire(j) for j in req.jobs]
         stats = {name: HostStats(**s.model_dump()) for name, s in req.host_stats.items()}
         healthy = set(req.healthy) if req.healthy is not None else None
         decisions = scheduler.plan(

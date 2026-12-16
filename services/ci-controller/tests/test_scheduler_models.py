@@ -68,3 +68,12 @@ def test_defer_decision_round_trips_every_hosts_gates():
 
     assert restored == decision
     assert restored.gates_by_host["desktop"] == ("budget_full",)
+
+
+def test_a_job_field_from_a_newer_peer_is_ignored():
+    """Dispatcher and scheduler are pinned separately, so either can be the newer one."""
+    job = QueuedJob(job_id=8, repo="o/r", labels=[])
+    wire = decision_to_wire(DeferDecision(job, ("budget_full",)))
+    wire["job"]["added_later"] = 1
+
+    assert decision_from_wire(wire).job == job

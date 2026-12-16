@@ -203,12 +203,13 @@ _PRIORITY_RANK: dict[PriorityLevel, int] = {"urgent": 0, "high": 1, "normal": 2}
 
 
 def job_priority(job: QueuedJob, class_name: str | None, config: ControllerConfig) -> PriorityLevel:
-    """The level admission gives a job. Public so /status reports the very level used.
+    """The level admission gives a job. Public so /status derives it the same way.
 
     `normal` whatever the rules say for an unpinned job (GitHub could hand its lane to
-    any job with the same labels, so putting it first would be a guess) and for a head
-    the review rejected, which must stay behind everything that can still merge."""
-    if not job.pinned or job.review == REVIEW_CHANGES_REQUESTED:
+    any job with the same labels, so putting it first would be a guess), for a fork's
+    head (its author picks the names the rules match), and for a head the review
+    rejected, which must stay behind everything that can still merge."""
+    if not job.pinned or job.from_fork or job.review == REVIEW_CHANGES_REQUESTED:
         return "normal"
     return config.priority_for(job.repo, job.workflow, job.branch, class_name)
 

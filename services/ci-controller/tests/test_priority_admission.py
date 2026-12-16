@@ -3,7 +3,7 @@ are scarce."""
 
 import pytest
 from src.admission import evaluate
-from src.config import ConfigError, ControllerConfig
+from src.config import ConfigError, ControllerConfig, RepoConfig
 from src.ledger import Ledger
 from src.models import (
     BUDGET_FULL,
@@ -72,6 +72,7 @@ def _job(
     label: str = "homelab",
     review: str | None = None,
     pinned: bool = True,
+    from_fork: bool = False,
     queued_at: float | None = None,
 ) -> QueuedJob:
     run_id = 1000 + job_id
@@ -84,6 +85,7 @@ def _job(
         head_sha=f"sha{job_id}",
         review=review,
         branch=branch,
+        from_fork=from_fork,
         queued_at=queued_at,
     )
 
@@ -177,6 +179,17 @@ def test_an_unpinned_job_gets_no_priority(write_config) -> None:
     assert _verdicts(decisions) == {1: "admit", 2: BUDGET_FULL}
 
 
+def test_a_forks_head_gets_no_priority(write_config) -> None:
+    """A fork's author names the branch and the workflow, so a rule would trust them."""
+    decisions = evaluate(
+        [_job(1), _job(2, workflow="Web", branch="main", from_fork=True)],
+        _one_light_left(),
+        _cfg(write_config),
+    )
+
+    assert _verdicts(decisions) == {1: "admit", 2: BUDGET_FULL}
+
+
 def test_equal_jobs_are_admitted_oldest_first(write_config) -> None:
     """GitHub lists runs newest first; the queue must not become a stack."""
     decisions = evaluate(
@@ -203,6 +216,7 @@ def test_size_still_beats_age(write_config) -> None:
     [
         ("Deploy", "anything", "light", "urgent"),
         ("Deploy", None, "light", "urgent"),
+        ("Deploy", "release/1.0", "light", "urgent"),  # two rules match: the first wins
         ("Web", "main", "light", "urgent"),
         ("Web", "feat/x", "light", "normal"),
         ("Web", None, "light", "normal"),
@@ -218,7 +232,11 @@ def test_rule_matching(write_config, workflow, branch, class_name, level) -> Non
 
 
 def test_a_rule_does_not_reach_another_repo(write_config) -> None:
-    assert _cfg(write_config).priority_for("other/repo", "Deploy", "main", "light") == "normal"
+    config = _cfg(write_config)
+    config.repos.append(RepoConfig(project="other", repo="o/other"))
+
+    assert config.priority_for("o/other", "Deploy", "main", "light") == "normal"
+    assert config.priority_for("not/configured", "Deploy", "main", "light") == "normal"
 
 
 def test_no_rules_means_everything_is_normal(write_config) -> None:

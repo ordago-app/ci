@@ -634,7 +634,7 @@ class Controller:
             if self._review_unreachable_ticks % _REVIEW_UNREACHABLE_LOG_EVERY == 0:
                 log.error(
                     "github-review unreachable (%s): admitting without review tiers, "
-                    "largest-first only, until it answers",
+                    "until it answers",
                     exc,
                 )
             self._review_unreachable_ticks += 1
@@ -1132,8 +1132,13 @@ class Controller:
                     "job_name": d.job.job_name,
                     # The head's review state; null when github-review has none for it.
                     "review": d.job.review,
-                    # The level that ordered it (docs/decisions/0102).
-                    "priority": job_priority(d.job, d.class_name, self.config),
+                    # The level this config gives the job (docs/decisions/0102). None when
+                    # the decision names no class, since a rule may depend on it.
+                    "priority": (
+                        None
+                        if d.class_name is None
+                        else job_priority(d.job, d.class_name, self.config)
+                    ),
                     # The closest host, i.e. whose gates `reasons` describes. None for the
                     # non-capacity defers, which belong to no host — same rule as the event.
                     "host": d.host,

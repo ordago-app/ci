@@ -59,7 +59,8 @@ Mechanisms looked at:
    **not tiered**: ordering it would be a guess, so it keeps the largest-first order.
 
 2. **Admission ranks pinned jobs by their head's review state**, then largest-first
-   within a rank:
+   within a rank. Priority levels go ahead of this rank
+   ([ADR 0102](0102-priority-levels-order-admission.md)):
 
    | rank | head state | rule |
    |---|---|---|
