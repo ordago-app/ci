@@ -1,12 +1,20 @@
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from src.holds import HOLD_TTL_MAX_SECONDS, HOLD_TTL_MIN_SECONDS, Hold
 from src.models import AdmitDecision, Decision, DeferDecision, QueuedJob, Reservation
+
+_JOB_FIELDS = frozenset(f.name for f in fields(QueuedJob))
+
+
+def job_from_wire(data: dict[str, Any]) -> QueuedJob:
+    """Unknown keys are dropped: a dispatcher and the scheduler are pinned by different
+    operators, so one adding a job field must not stop the other's admissions."""
+    return QueuedJob(**{k: v for k, v in data.items() if k in _JOB_FIELDS})
 
 
 def decision_to_wire(decision: Decision) -> dict[str, Any]:
@@ -18,7 +26,7 @@ def decision_to_wire(decision: Decision) -> dict[str, Any]:
 def decision_from_wire(data: dict[str, Any]) -> Decision:
     payload = dict(data)
     kind = payload.pop("kind")
-    job = QueuedJob(**payload.pop("job"))
+    job = job_from_wire(payload.pop("job"))
     if kind == "admit":
         return AdmitDecision(job=job, **payload)
     if kind == "defer":

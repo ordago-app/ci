@@ -691,6 +691,64 @@ def test_queued_jobs_carry_their_run_and_head() -> None:
     (job,) = GitHubAdapter(app_id="9", private_key_pem=TEST_KEY).list_queued_jobs("o/r")
 
     assert (job.run_id, job.head_sha, job.pinned) == (5, "cafe", True)
+    assert (job.branch, job.queued_at) == (None, None), "absent fields never fail the listing"
+
+
+@respx.mock
+def test_queued_jobs_carry_their_branch_and_age() -> None:
+    """Priority rules match the branch; equal jobs are admitted oldest first."""
+    _mock_token()
+    respx.get("https://api.github.com/repos/o/r/actions/runs").mock(
+        return_value=httpx.Response(
+            200,
+            json={"workflow_runs": [{"id": 5, "head_sha": "cafe", "head_branch": "release/1.0"}]},
+        )
+    )
+    respx.get("https://api.github.com/repos/o/r/actions/runs/5/jobs").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "jobs": [
+                    {"id": 1, "status": "queued", "created_at": "1970-01-01T00:01:40Z"},
+                    {"id": 2, "status": "queued", "created_at": "not a date"},
+                ]
+            },
+        )
+    )
+
+    jobs = GitHubAdapter(app_id="9", private_key_pem=TEST_KEY).list_queued_jobs("o/r")
+
+    assert [(j.branch, j.queued_at) for j in jobs] == [
+        ("release/1.0", 100.0),
+        ("release/1.0", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("head", "from_fork"),
+    [({"full_name": "o/r"}, False), ({"full_name": "stranger/r"}, True), (None, True)],
+)
+@respx.mock
+def test_queued_jobs_know_whether_their_head_is_a_fork(head, from_fork) -> None:
+    """A deleted fork reads as null, and must not pass for the repo's own branch."""
+    _mock_token()
+    run = {
+        "id": 5,
+        "head_sha": "cafe",
+        "head_branch": "main",
+        "repository": {"full_name": "o/r"},
+        "head_repository": head,
+    }
+    respx.get("https://api.github.com/repos/o/r/actions/runs").mock(
+        return_value=httpx.Response(200, json={"workflow_runs": [run]})
+    )
+    respx.get("https://api.github.com/repos/o/r/actions/runs/5/jobs").mock(
+        return_value=httpx.Response(200, json={"jobs": [{"id": 1, "status": "queued"}]})
+    )
+
+    (job,) = GitHubAdapter(app_id="9", private_key_pem=TEST_KEY).list_queued_jobs("o/r")
+
+    assert job.from_fork is from_fork
 
 
 @respx.mock

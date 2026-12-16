@@ -10,7 +10,15 @@ from src.scheduler_models import (
 
 
 def test_admit_decision_round_trips():
-    job = QueuedJob(job_id=7, repo="o/r", labels=["ordago-ci"], workflow="ci", job_name="build")
+    job = QueuedJob(
+        job_id=7,
+        repo="o/r",
+        labels=["ordago-ci"],
+        workflow="ci",
+        job_name="build",
+        branch="release/1.0",
+        queued_at=100.5,
+    )
     decision = AdmitDecision(
         job=job, class_name="light", ram_mb=700, needs_kvm=False, host="powerserver"
     )
@@ -60,3 +68,12 @@ def test_defer_decision_round_trips_every_hosts_gates():
 
     assert restored == decision
     assert restored.gates_by_host["desktop"] == ("budget_full",)
+
+
+def test_a_job_field_from_a_newer_peer_is_ignored():
+    """Dispatcher and scheduler are pinned separately, so either can be the newer one."""
+    job = QueuedJob(job_id=8, repo="o/r", labels=[])
+    wire = decision_to_wire(DeferDecision(job, ("budget_full",)))
+    wire["job"]["added_later"] = 1
+
+    assert decision_from_wire(wire).job == job

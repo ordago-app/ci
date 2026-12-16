@@ -71,9 +71,35 @@ choice for the second host.
 - `review_admission` — `cheap_classes` (go first among heads under review),
   `session_host` and `session_ram_mb` (what each running review container is charged).
   Required; see "Review-aware admission" below.
+- `priority_rules` — which jobs go first. Optional; see "Admission order" below.
 
 `GITHUB_REVIEW_URL` (required env, `http://github-review:8000` in `compose.yml`) is where
 per-head review state is read.
+
+## Admission order
+
+See [ADR 0102](../../docs/decisions/0102-priority-levels-order-admission.md). Every tick
+the queue is ordered by priority level (`urgent`, `high`, `normal`), then review rank
+(next section), then reserve (largest first), then age (oldest first). Each job in turn
+is offered the hosts.
+
+```yaml
+priority_rules:            # the first matching rule wins
+  - level: urgent          # urgent | high; everything unmatched is normal
+    project: my-app        # a slug from repos:
+    workflows: [Deploy]    # the workflow's `name:`
+  - level: high
+    project: my-app
+    branches: ["release/*"]       # globs on the run's head branch
+    except_classes: [emulator]    # classes the rule leaves at normal
+```
+
+A job must match both `workflows` and `branches` when a rule gives both. Only jobs pinned
+to their run get a level; a fork's head or one with changes requested does not. Priority only
+orders: it evicts no lane and holds no capacity back, so a job needing most of a host can
+still wait while smaller ones run. Workflow names are matched as text, so renaming a
+workflow silently drops its priority. `deferred[].priority` in `/status` shows each
+waiting job's level, null where the defer names no class.
 
 ## Review-aware admission
 
@@ -90,7 +116,7 @@ While another job waits for a lane, rejected heads' runs with no job in progress
 lane held by the controller are cancelled (`cancel` events in `metrics.db`). Needs the
 runner App's Actions: write.
 
-github-review unreachable: jobs admit untiered, largest-first, with an ERROR log and
+github-review unreachable: jobs admit without review ranks, with an ERROR log and
 `review_state_reachable: false` in `/status`. Never a stall.
 
 Review containers (`claude-review-*`, `codex-review-*`) on `session_host` are counted

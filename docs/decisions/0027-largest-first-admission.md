@@ -1,6 +1,6 @@
 # 27. Admitting the largest queued job first
 
-**Summary:** Admission offers capacity to the largest queued job first (first-fit decreasing); no drain mode holds capacity for a starved job.
+**Summary:** Within a priority level and review rank, admission offers capacity to the largest queued job first (first-fit decreasing); no drain mode holds capacity for a starved job.
 **Binds:** services/ci-controller/src/admission.py
 
 Date: 2026-09-02
@@ -43,8 +43,9 @@ Order the queue by reserve, largest first, before the greedy loop
 not change any gate, any reserve, or any host-placement rule, only which job is
 offered the machine first.
 
-`sorted` is stable, so jobs of equal size keep arrival order and a replay of the
-same queue reproduces the same decisions. A job whose labels map to no class
+Jobs of equal size go oldest first, and priority levels go ahead of size
+([ADR 0102](0102-priority-levels-order-admission.md)), so a replay of the same queue
+reproduces the same decisions. A job whose labels map to no class
 reserves nothing and is deferred `not_allowlisted`, so its position cannot change
 another job's verdict.
 

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 
-from src.config import ControllerConfig, HostConfig, JobClass
+from src.config import ControllerConfig, HostConfig, JobClass, PriorityLevel
 from src.host_stats import HostStats
 from src.ledger import Ledger
 from src.models import (
@@ -198,34 +199,54 @@ def _review_rank(job: QueuedJob, class_name: str | None, config: ControllerConfi
     return 0
 
 
+_PRIORITY_RANK: dict[PriorityLevel, int] = {"urgent": 0, "high": 1, "normal": 2}
+
+
+def job_priority(job: QueuedJob, class_name: str | None, config: ControllerConfig) -> PriorityLevel:
+    """The level admission gives a job. Public so /status derives it the same way.
+
+    `normal` whatever the rules say for an unpinned job (GitHub could hand its lane to
+    any job with the same labels, so putting it first would be a guess), for a fork's
+    head (its author picks the names the rules match), and for a head the review
+    rejected, which must stay behind everything that can still merge."""
+    if not job.pinned or job.from_fork or job.review == REVIEW_CHANGES_REQUESTED:
+        return "normal"
+    return config.priority_for(job.repo, job.workflow, job.branch, class_name)
+
+
 def _admission_order(
     jobs: list[QueuedJob], config: ControllerConfig
 ) -> list[tuple[QueuedJob, str | None, int]]:
-    """Pair every job with its class and review rank, ordered by rank, then by reserve,
-    biggest first.
+    """Pair every job with its class and review rank, ordered by priority level, then
+    review rank, then reserve (biggest first), then age (oldest first).
 
     Admission below is greedy over this order, so a job is offered the machine ahead of
-    every job behind it. Within a rank, largest-first: the order jobs arrive in is
-    GitHub's, and under it a stream of small lanes can hold `node_heavy` -- 78% of the
-    budget, so it fits only in a near-empty machine -- out of capacity it would have
+    every job behind it. Priority only orders: it holds no capacity back and evicts
+    nothing, so a job too big for the space left still waits while smaller ones behind
+    it run (docs/decisions/0102).
+
+    Largest-first within a rank: a stream of small lanes can hold `node_heavy` -- 78% of
+    the budget, so it fits only in a near-empty machine -- out of capacity it would have
     fitted in. That fragmentation is what puts heavy's p90 queue wait at 3989 s against
     node_small's 782 s (docs/ci-capacity-report.md, 2026-08-21).
 
-    `sorted` is stable, so jobs of equal rank and reserve keep arrival order and replays
-    stay reproducible. A job whose labels map to no class is deferred `not_allowlisted`
-    without touching any budget, so its position cannot change another job's verdict.
+    Oldest first among equals, because the order jobs arrive in is GitHub's run listing,
+    which is newest first: left alone it made the queue a stack. A job whose labels map
+    to no class is deferred `not_allowlisted` without touching any budget, so its
+    position cannot change another job's verdict.
     """
     ranked = []
     for job in jobs:
         class_name = config.class_for(job.repo, job.labels)
-        ranked.append((job, class_name, _review_rank(job, class_name, config)))
-    return sorted(
-        ranked,
-        key=lambda item: (
-            item[2],
-            -(config.classes[item[1]].ram_mb if item[1] is not None else 0),
-        ),
-    )
+        key = (
+            _PRIORITY_RANK[job_priority(job, class_name, config)],
+            _review_rank(job, class_name, config),
+            -(config.classes[class_name].ram_mb if class_name is not None else 0),
+            math.inf if job.queued_at is None else job.queued_at,
+        )
+        ranked.append((key, job, class_name))
+    ranked.sort(key=lambda item: item[0])
+    return [(job, class_name, key[1]) for key, job, class_name in ranked]
 
 
 def evaluate(
@@ -240,7 +261,7 @@ def evaluate(
 ) -> list[Decision]:
     """Decide admit/defer per job, accumulating admissions within the batch.
 
-    Jobs are considered in review rank, then largest reserve first (see
+    Jobs are considered by priority, review rank, largest reserve, then age (see
     `_admission_order`), not in arrival order, so the returned decisions come back in
     that order too. A rejected head (rank 3) is deferred `review_held` once any job
     ranked above it has deferred waiting for a lane (`waits_for_lane`).

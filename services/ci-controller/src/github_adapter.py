@@ -91,6 +91,22 @@ class JobLookup:
     complete: bool
 
 
+def _epoch(timestamp: object) -> float | None:
+    """A GitHub timestamp as epoch seconds; None when absent or unreadable. It only
+    orders the queue, so a bad one must not cost the repo its whole listing."""
+    try:
+        return dt.datetime.fromisoformat(str(timestamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _from_fork(run: dict[str, Any]) -> bool:
+    """Whether a run's head is outside the repo it runs in. An unreadable head (GitHub
+    sends null once a fork is deleted) counts as a fork: it only costs the job priority."""
+    head = (run.get("head_repository") or {}).get("full_name")
+    return head is None or head != (run.get("repository") or {}).get("full_name")
+
+
 class GitHubAdapter:
     def __init__(
         self,
@@ -242,6 +258,9 @@ class GitHubAdapter:
                             job_name=str(job.get("name") or ""),
                             run_id=int(run["id"]),
                             head_sha=str(run["head_sha"]),
+                            branch=run.get("head_branch"),
+                            from_fork=_from_fork(run),
+                            queued_at=_epoch(job.get("created_at")),
                         )
                     )
         return jobs
