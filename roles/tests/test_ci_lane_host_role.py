@@ -35,6 +35,16 @@ def _lane_host_tasks() -> list[dict]:
     return yaml.safe_load(LANE_HOST_TASKS_FILE.read_text())
 
 
+def _flat(tasks: list[dict]) -> list[dict]:
+    """The tasks with every `block`/`rescue`/`always` opened up, in order."""
+    flat: list[dict] = []
+    for task in tasks:
+        flat.append(task)
+        for section in ("block", "rescue", "always"):
+            flat.extend(_flat(task.get(section, [])))
+    return flat
+
+
 def test_lane_host_no_longer_computes_a_bind_address() -> None:
     """The bind-address machinery must not come back.
 
@@ -68,7 +78,7 @@ def test_lane_host_pulls_the_runner_image_of_the_pinned_commit() -> None:
     controller bug and is not one. It is pulled, never built: a host holds no copy
     of the code, so nothing on it can drift from the pinned commit.
     """
-    tasks = _lane_host_tasks()
+    tasks = _flat(_lane_host_tasks())
     images = [
         t["community.docker.docker_image"] for t in tasks if t.get("community.docker.docker_image")
     ]
@@ -79,6 +89,31 @@ def test_lane_host_pulls_the_runner_image_of_the_pinned_commit() -> None:
     assert not any(t.get("ansible.posix.synchronize") for t in tasks), (
         "no build context may be copied to a lane host any more"
     )
+
+
+def test_the_prune_timer_is_paused_while_the_runner_image_downloads() -> None:
+    """Docker's prune deletes the layers of a pull still in flight.
+
+    The timer fires every 15 minutes and the image takes about 10 to pull, so on
+    2026-12-22 two pulls in a row died with "failed commit on ref". The timer must
+    come back whether or not the pull worked: a host left without it never reclaims.
+    """
+    timer = "ci-lane-prune-workdirs.timer"
+
+    def sets_timer(task: dict, state: str) -> bool:
+        unit = task.get("ansible.builtin.systemd") or {}
+        return unit.get("name") == timer and unit.get("state") == state
+
+    pull = next(
+        t
+        for t in _lane_host_tasks()
+        if any("community.docker.docker_image" in step for step in t.get("block", []))
+    )
+    steps = pull["block"]
+    paused = next(i for i, t in enumerate(steps) if sets_timer(t, "stopped"))
+    pulled = next(i for i, t in enumerate(steps) if "community.docker.docker_image" in t)
+    assert paused < pulled
+    assert any(sets_timer(t, "started") for t in pull["always"])
 
 
 def test_lane_host_prunes_its_own_stale_work_dirs() -> None:
