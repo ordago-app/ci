@@ -114,8 +114,9 @@ class PriorityRule(BaseModel):
 
     A job matches when its workflow name is in `workflows` AND its branch matches a
     `branches` glob AND its class is in `classes`; an omitted list matches anything, but
-    not all may be omitted. `except_classes` and `except_branches` carve jobs out. Unknown keys are refused: a misspelt
-    `branches` would otherwise silently widen the rule to every branch."""
+    not all may be omitted. `except_classes` and `except_branches` carve jobs out. Unknown
+    keys are refused: a misspelt `branches` would otherwise silently widen the rule to
+    every branch."""
 
     model_config = ConfigDict(extra="forbid")
 
