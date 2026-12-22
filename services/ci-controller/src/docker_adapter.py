@@ -12,7 +12,7 @@ from docker.errors import DockerException
 from docker.types import Mount as DockerMount
 
 from src.admission import job_priority
-from src.config import ControllerConfig, HostConfig
+from src.config import REPO_MIRROR_CONTAINER_PATH, ControllerConfig, HostConfig
 from src.models import AdmitDecision
 
 log = logging.getLogger("ci-controller")
@@ -219,6 +219,14 @@ class DockerAdapter:
                 "SKIP_ANDROID_SDK": "0" if job_class.needs_android_sdk else "1",
             }
         )
+        # Keyed on the job's own repo: a mirror can hold private code, so no other repo's
+        # lane may see it. Read-only: a job must not alter what later jobs check out.
+        mirror = self._host_config.repo_mirrors.get(job.repo)
+        if mirror is not None:
+            volumes[mirror] = {"bind": REPO_MIRROR_CONTAINER_PATH, "mode": "ro"}
+            environment["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = (
+                f"{REPO_MIRROR_CONTAINER_PATH}/objects"
+            )
 
         run_kwargs: dict[str, object] = {
             "detach": True,

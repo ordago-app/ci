@@ -68,6 +68,10 @@ choice for the second host.
 - `repos[].label_class` — the allowlist + label→class map (also the ACL).
 - `hosts` — per-host `docker_endpoint`, `allowed_classes`, `cpu_shares`, plus optional
   overrides of any of the above (see "Architecture" above and ADR 0016).
+- `hosts.<host>.repo_mirrors` — `owner/name` → absolute path of a bare, full mirror on that
+  host, lent read-only to that repo's lanes so a checkout downloads only what is new.
+  Optional; the machine's owner fills it. See
+  [ADR 0104](../../docs/decisions/0104-a-lane-borrows-its-repos-objects.md).
 - `review_admission` — `cheap_classes` (go first among heads under review),
   `session_host` and `session_ram_mb` (what each running review container is charged).
   Required; see "Review-aware admission" below.
