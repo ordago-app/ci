@@ -236,10 +236,44 @@ def _may_take(host: HostConfig, job: QueuedJob, class_name: str) -> bool:
     )
 
 
-def has_other_demand(jobs: list[QueuedJob], idle: set[int], config: ControllerConfig) -> bool:
-    """Whether any queued job outside `idle` could run on this pool. One no enabled host
-    takes is not demand: it would hold idle jobs for ever."""
-    hosts = [h for h in config.resolved_hosts().values() if h.enabled]
+def hosts_that_could_fit(
+    decision: DeferDecision,
+    config: ControllerConfig,
+    ram_offers: dict[str, int],
+    review_sessions: int,
+    held_ram_mb: dict[str, int],
+) -> frozenset[str]:
+    """The hosts holding a job back that would take it with every lane gone. Waiting for
+    any other is no reason to stop a lane there: the job still would not fit."""
+    if decision.class_name is None:
+        return frozenset()
+    need = config.classes[decision.class_name].ram_mb
+    reviews = config.review_admission
+    hosts = config.resolved_hosts()
+    fits = set()
+    for name in decision.gates_by_host:
+        taken = held_ram_mb.get(name, 0)
+        if name == reviews.session_host:
+            taken += review_sessions * reviews.session_ram_mb
+        if need + taken <= ram_budget_mb(hosts[name], config, ram_offers):
+            fits.add(name)
+    return frozenset(fits)
+
+
+def has_other_demand(
+    jobs: list[QueuedJob],
+    idle: set[int],
+    config: ControllerConfig,
+    healthy: set[str] | None,
+) -> bool:
+    """Whether any queued job outside `idle` could run on this pool now. One that only a
+    disabled or unreachable host takes is not demand: a desktop asleep for the night would
+    hold idle jobs until morning."""
+    hosts = [
+        host
+        for name, host in config.resolved_hosts().items()
+        if host.enabled and (healthy is None or name in healthy)
+    ]
     for job in jobs:
         class_name = config.class_for(job.repo, job.labels)
         if job.job_id in idle or class_name is None:

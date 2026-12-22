@@ -14,6 +14,7 @@ from src.docker_adapter import DockerPool, LaneInfo, RunnerImageMissing
 from src.github_adapter import RUNS_SCAN_LIMIT, GitHubAdapter
 from src.holds import Hold
 from src.host_stats import HostStats
+from src.idle import Activity
 from src.ledger import Ledger
 from src.metrics import MetricsStore
 from src.models import (
@@ -619,7 +620,7 @@ class Controller:
                     workflow=decision.job.workflow,
                     # The closest host, i.e. whose gates these reasons describe. NULL for
                     # the non-capacity defers (already_running, not_allowlisted,
-                    # no_eligible_host, review_held), which belong to no host.
+                    # no_eligible_host, review_held, idle_held), which belong to no host.
                     host=decision.host,
                 )
         self._last_decisions = decisions
@@ -764,15 +765,16 @@ class Controller:
         if rules is None or not self._idle_lanes:
             return
         try:
-            waiting = self.scheduler.waiting()
+            waiting = self.scheduler.activity().waiting
         except KeyError:
-            log.error("the scheduler predates /waiting: idle-level lanes will not give way")
+            log.error("the scheduler predates /activity: idle-level lanes will not give way")
             return
         now = _now()
         for host, lane in self._idle_lanes:
             waited = waiting.get(host, 0.0)
             if lane.idle_run is None or waited < rules.yield_after_seconds:
                 continue
+            # An unknown age does not protect a run: somebody is known to be waiting.
             if lane.started_at is not None and now - lane.started_at >= rules.finish_after_seconds:
                 continue
             asked = self._yield_asked.get(lane.lane_id)
@@ -781,11 +783,21 @@ class Controller:
             self._yield_asked[lane.lane_id] = now
             repo, run_id = lane.idle_run
             try:
-                cancelled = self.github.cancel_run(repo, run_id)
+                cancelled = self.github.cancel_run(
+                    repo,
+                    run_id,
+                    only_on={x.lane_id for _, x in self._idle_lanes if x.idle_run == lane.idle_run},
+                )
             except Exception as exc:
                 log.error("cancelling idle-level run %s in %s failed: %s", run_id, repo, exc)
                 continue
             if not cancelled:
+                log.warning(
+                    "idle-level run %s in %s was not cancelled: it is over, or another of "
+                    "its jobs is running",
+                    run_id,
+                    repo,
+                )
                 continue
             log.info(
                 "cancelled idle-level run %s in %s: another job has waited %.0fs for %s",
@@ -1097,6 +1109,13 @@ class Controller:
         except KeyError:
             return None
 
+    def _activity_or_none(self) -> Activity | None:
+        """None when the scheduler predates it, for the same reason as `_holds_or_none`."""
+        try:
+            return self.scheduler.activity()
+        except KeyError:
+            return None
+
     def _unhealthy_reason(self, host: str, image_missing: set[str]) -> str | None:
         if host not in self._healthy:
             return UNREACHABLE
@@ -1107,6 +1126,7 @@ class Controller:
     def status(self) -> dict:
         lanes = self.scheduler.lanes()
         holds = self._holds_or_none()
+        activity = self._activity_or_none()
         image_missing = self._image_missing_hosts()
         now = _now()
         deferred = [d for d in self._last_decisions if isinstance(d, DeferDecision)]
@@ -1153,6 +1173,10 @@ class Controller:
             "review_ram_mb": self._review_sessions * self.config.review_admission.session_ram_mb,
             # False while github-review cannot be read and admission runs without tiers.
             "review_state_reachable": self._review_unreachable_ticks == 0,
+            # Why `idle`-level jobs are held: how long the pool has been quiet, and what
+            # last made it busy (src/idle.py).
+            "quiet_seconds": None if activity is None else int(activity.quiet_seconds),
+            "last_busy_with": None if activity is None else activity.busy_with,
             "disk_gb": {
                 disk: {
                     "used": _disk_gb_in_use(lanes, disk),

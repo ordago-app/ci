@@ -119,7 +119,9 @@ idle_admission:
 
 Quiet means no lane on any host, no other queued job the pool could run, no review
 container and no RAM hold. Until then the job defers `idle_held`; a scheduler restart
-starts the clock again. A run that gave way is not requeued (`cancel` event, reason
+starts the clock again. `/status` says how long the pool has been quiet (`quiet_seconds`)
+and what last made it busy (`last_busy_with`). Only point an idle rule at workflows whose
+every job may be cancelled: GitHub cancels whole runs. A run that gave way is not requeued (`cancel` event, reason
 `idle_yielded`); it needs the runner App's Actions: write.
 
 ## Review-aware admission

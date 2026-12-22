@@ -22,14 +22,17 @@ still blocks whatever arrives after it.
    by an idle rule, and a fork's branch name cannot exempt it.
 2. **The scheduler decides when the pool is idle**, because only it sees every operator's
    jobs. For `quiet_seconds` there must have been no lane on any host, no other queued job
-   the pool could run, no review container and no RAM hold. Whatever it cannot see counts
-   as busy: a queue the dispatcher failed to read, a gap in plans, its own restart.
+   the pool could run, no review container and no RAM hold. What it knows it cannot see counts
+   as busy: a queue a dispatcher failed to read, no plans from anybody, its own restart. A job that only a disabled or unreachable host takes does not count, or
+   a desktop asleep for the night would hold idle jobs until morning. `/status` shows how
+   long the pool has been quiet and what last made it busy.
 3. **A running idle-level job gives way.** Once another job has waited
-   `yield_after_seconds` for a lane on its host, the run is cancelled. Heads the review
-   rejected do not count as waiting. After `finish_after_seconds` the run is let finish:
-   stopping it would throw away hours to save minutes.
+   `yield_after_seconds` for its host, and would fit there, the run is cancelled. Heads the
+   review rejected do not count as waiting. After `finish_after_seconds` the run is let finish:
+   stopping it would throw away hours to save minutes. An unpinned one is held but never
+   gives way: its lane may be running another run's job.
 4. **The credential line holds.** The scheduler only reports how long jobs have waited per
-   host (`GET /waiting`). The dispatcher that spawned the lane cancels its own org's run.
+   host (`GET /activity`). The dispatcher that spawned the lane cancels its own org's run.
    The run id is a label on the container, so it survives a restart.
 5. **The timings are required config**, with no default.
 
@@ -50,5 +53,12 @@ still blocks whatever arrives after it.
   The cure is shorter jobs.
 - Its wait is by design, so per-class queue-wait figures for a class with an idle rule no
   longer measure capacity.
-- Deploy dispatcher and scheduler together: an older scheduler answers no `/waiting`, and
-  the dispatcher then logs an error and nothing gives way.
+- GitHub cancels whole runs. A run with another job in progress is left alone, but queued
+  siblings go with it, so point idle rules only at workflows whose every job may be
+  cancelled.
+- A repo whose queue can never be read holds every idle job for good (`unread_queue`).
+- If one of several dispatchers stops, the others' plans keep the quiet clock running. An
+  idle job may then start over work nobody reported; it still gives way later.
+- Deploy dispatcher and scheduler together. An older scheduler has no `/activity`: the
+  dispatcher logs an error and nothing gives way. An older dispatcher cannot say its queue
+  was read, so its idle jobs stay held.

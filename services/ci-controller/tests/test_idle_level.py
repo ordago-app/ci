@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import dataclasses
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 from src.admission import job_priority
 from src.config import ConfigError, ControllerConfig
 from src.docker_adapter import IDLE_RUN_LABEL, DockerAdapter, LaneInfo
+from src.idle import QUEUED_JOBS, Activity
 from src.ledger import Ledger
+from src.metrics import MetricsStore
 from src.models import (
     BUDGET_FULL,
     IDLE_HELD,
@@ -72,11 +75,17 @@ class Pool:
 
     def __init__(self, config: ControllerConfig) -> None:
         self.clock = Clock()
+        self.healthy: set[str] | None = None
         self.scheduler = LocalScheduler(config, Ledger(), self.clock)
 
     def plan(self, *jobs: QueuedJob, reviews: int = 0, complete: bool = True) -> dict[int, str]:
         decisions = self.scheduler.plan(
-            list(jobs), {}, None, review_sessions=reviews, ram_offers={}, queue_complete=complete
+            list(jobs),
+            {},
+            self.healthy,
+            review_sessions=reviews,
+            ram_offers={},
+            queue_complete=complete,
         )
         return {
             d.job.job_id: "admit" if isinstance(d, AdmitDecision) else d.reason for d in decisions
@@ -137,6 +146,29 @@ def test_a_job_no_host_here_can_run_is_not_work(pool) -> None:
     assert pool.run(QUIET + 15, HEAVY, hosted)[1] == "admit"
 
 
+@pytest.mark.parametrize(
+    "host_b",
+    [{"enabled": False}, {"allowed_orgs": ["other"]}, {}],
+    ids=["disabled", "another org's", "unreachable"],
+)
+def test_a_job_whose_only_host_cannot_take_it_is_not_work(pool, host_b) -> None:
+    """A desktop asleep for the night must not hold idle jobs until morning."""
+    pool.scheduler.config.hosts["host-a"].allowed_classes = ["heavy"]
+    for key, value in host_b.items():
+        setattr(pool.scheduler.config.hosts["host-b"], key, value)
+    pool.healthy = {"host-a", "host-b"} if host_b else {"host-a"}
+
+    assert pool.run(QUIET + 15, HEAVY, LIGHT)[1] == "admit"
+
+
+def test_the_scheduler_says_why_the_pool_is_not_idle(pool) -> None:
+    pool.run(15, HEAVY, LIGHT)
+    pool.run(60, HEAVY)
+
+    activity = pool.scheduler.activity()
+    assert (activity.quiet_seconds, activity.busy_with) == (60, QUEUED_JOBS)
+
+
 def test_other_jobs_start_at_once_beside_a_held_idle_job(pool) -> None:
     assert pool.plan(HEAVY, LIGHT) == {2: "admit", 1: IDLE_HELD}
 
@@ -188,11 +220,20 @@ def test_waiting_is_the_longest_wait_per_host_and_ignores_idle_and_rejected_jobs
     rejected = _job(4, "ordago-ci", review=REVIEW_CHANGES_REQUESTED)
 
     pool.run(60, HEAVY, rejected)
-    assert pool.scheduler.waiting() == {}
+    assert pool.scheduler.activity().waiting == {}
 
     assert pool.run(15, HEAVY, LIGHT)[2] == BUDGET_FULL
     pool.run(300, HEAVY, LIGHT, _job(5, "ordago-ci"))
-    assert pool.scheduler.waiting() == {"host-a": 300.0, "host-b": 300.0}
+    assert pool.scheduler.activity().waiting == {"host-a": 300.0, "host-b": 300.0}
+
+
+def test_a_job_too_big_for_a_host_is_not_waiting_for_it(pool) -> None:
+    """Stopping a lane there would free nothing it can use. A hold counts against the fit."""
+    _fill(pool, "host-a", 11000)
+    pool.scheduler.put_hold("build", host="host-b", ram_mb=5500, ttl_seconds=600)
+
+    assert pool.run(60, _job(6, branch="main"))[6] == BUDGET_FULL
+    assert pool.scheduler.activity().waiting == {"host-a": 45.0}
 
 
 def test_a_job_that_left_the_queue_stops_waiting(pool) -> None:
@@ -200,10 +241,12 @@ def test_a_job_that_left_the_queue_stops_waiting(pool) -> None:
     _fill(pool, "host-b", 6000)
     pool.run(300, LIGHT)
     pool.run(60)
-    assert pool.scheduler.waiting()["host-a"] == 285.0, "it does not age after its last plan"
+    assert pool.scheduler.activity().waiting["host-a"] == 285.0, (
+        "it does not age after its last plan"
+    )
 
     pool.run(90)
-    assert pool.scheduler.waiting() == {}
+    assert pool.scheduler.activity().waiting == {}
 
 
 def test_a_job_that_got_its_lane_stops_waiting(pool) -> None:
@@ -213,7 +256,7 @@ def test_a_job_that_got_its_lane_stops_waiting(pool) -> None:
     pool.scheduler.release("full-host-a")
 
     assert pool.run(15, LIGHT) == {2: "admit"}
-    assert pool.scheduler.waiting() == {}
+    assert pool.scheduler.activity().waiting == {}
 
 
 def test_waiting_and_the_unread_queue_flag_cross_the_wire(pool) -> None:
@@ -222,7 +265,7 @@ def test_waiting_and_the_unread_queue_flag_cross_the_wire(pool) -> None:
     _fill(pool, "host-a", 11000)
     _fill(pool, "host-b", 6000)
     pool.run(60, LIGHT)
-    assert remote.waiting() == {"host-a": 45.0, "host-b": 45.0}
+    assert remote.activity().waiting == {"host-a": 45.0, "host-b": 45.0}
 
     pool.scheduler.release("full-host-a")
     pool.scheduler.release("full-host-b")
@@ -249,7 +292,7 @@ def dispatcher(write_config, monkeypatch):
     )
     docker.list_lanes.return_value = [lane]
     ctrl.waits = {}
-    monkeypatch.setattr(ctrl.scheduler, "waiting", lambda: ctrl.waits)
+    monkeypatch.setattr(ctrl.scheduler, "activity", lambda: Activity(ctrl.waits, 0.0, None))
     return ctrl, github, docker, clock
 
 
@@ -261,7 +304,31 @@ def test_an_idle_run_is_cancelled_once_someone_has_waited_long_enough(dispatcher
 
     ctrl.waits = {"powerserver": YIELD}
     ctrl.tick()
-    github.cancel_run.assert_called_once_with(REPO, 1001)
+    github.cancel_run.assert_called_once_with(REPO, 1001, only_on={"lane"})
+
+
+def test_giving_way_is_recorded(dispatcher, tmp_path) -> None:
+    ctrl, _github, _docker, _clock = dispatcher
+    ctrl.metrics = MetricsStore(str(tmp_path / "m.db"))
+    ctrl.waits = {"powerserver": YIELD}
+
+    ctrl.tick()
+
+    rows = sqlite3.connect(tmp_path / "m.db").execute(
+        "SELECT job_id, reason FROM events WHERE kind='cancel'"
+    )
+    assert [tuple(r) for r in rows] == [(1, "idle_yielded")]
+
+
+def test_an_unknown_age_does_not_protect_a_run(dispatcher) -> None:
+    ctrl, github, docker, _clock = dispatcher
+    (lane,) = docker.list_lanes.return_value
+    docker.list_lanes.return_value = [dataclasses.replace(lane, started_at=None)]
+    ctrl.waits = {"powerserver": YIELD}
+
+    ctrl.tick()
+
+    github.cancel_run.assert_called_once()
 
 
 def test_a_lane_that_is_not_idle_level_is_never_cancelled(dispatcher) -> None:
@@ -302,11 +369,12 @@ def test_a_cancel_is_repeated_only_while_the_lane_stays(dispatcher) -> None:
 def test_an_older_scheduler_does_not_stop_the_tick(dispatcher, monkeypatch, caplog) -> None:
     ctrl, github, _docker, _clock = dispatcher
 
-    def _missing() -> dict[str, float]:
-        raise KeyError("/waiting")
+    def _missing() -> Activity:
+        raise KeyError("/activity")
 
-    monkeypatch.setattr(ctrl.scheduler, "waiting", _missing)
+    monkeypatch.setattr(ctrl.scheduler, "activity", _missing)
     ctrl.tick()
+    assert ctrl.status()["quiet_seconds"] is None
 
     github.cancel_run.assert_not_called()
     assert "will not give way" in caplog.text

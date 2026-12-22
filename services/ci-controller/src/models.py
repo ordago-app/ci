@@ -172,9 +172,10 @@ class DeferDecision:
     reasons: tuple[str, ...]
     # The host whose gates `reasons` describes: the closest host, i.e. the one that came
     # nearest to admitting. None only when no host was evaluated at all (already_running,
-    # not_allowlisted, no_eligible_host, review_held) — those are not capacity verdicts and
-    # belong to no host. Recording it is what makes ci_bench's per-host binding-gate table work;
-    # with it always NULL that report section could never contain a real controller row.
+    # not_allowlisted, no_eligible_host, review_held, idle_held) — those are not capacity
+    # verdicts and belong to no host. Recording it is what makes ci_bench's per-host
+    # binding-gate table work; with it always NULL that report section could never
+    # contain a real controller row.
     host: str | None = None
     # The class this job would run as. None only for already_running (the class belongs to
     # the lane, not to this decision) and not_allowlisted (no mapped label, so there is no
