@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from src.config import ConfigError, ControllerConfig
+from src.config import ConfigError, ControllerConfig, HostConfig
 
 from tests.conftest import VALID_CONFIG
 
@@ -305,3 +305,16 @@ def test_a_ram_offer_reserve_must_be_positive(write_config) -> None:
     )
     with pytest.raises(ConfigError, match="ram_offer_reserve_mb"):
         ControllerConfig.load(write_config(text))
+
+
+@pytest.mark.parametrize(
+    ("mirrors", "error"),
+    [
+        ({"app": "/srv/app.git"}, "owner/name"),
+        ({"acme/app": "srv/app.git"}, "absolute"),
+        ({"acme/app": "/srv/x.git", "acme/other": "/srv/x.git"}, "its own path"),
+    ],
+)
+def test_repo_mirrors_rejects_a_map_that_would_expose_or_miss_a_repo(mirrors, error) -> None:
+    with pytest.raises(ValueError, match=error):
+        HostConfig(name="h", docker_endpoint="tcp://h:2375", repo_mirrors=mirrors)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Literal
@@ -151,6 +152,11 @@ class Mount(BaseModel):
     container: str
 
 
+# Where a lane finds its own repo's mirror (HostConfig.repo_mirrors). Fixed rather than
+# configured: the adapter points git at the same path, so the two cannot disagree.
+REPO_MIRROR_CONTAINER_PATH = "/cache/repo-mirror.git"
+
+
 class HostConfig(BaseModel):
     """A single host's configuration. Inheritable fields are `None` when the
     per-host key was omitted; `_resolve()` fills them in from the top-level
@@ -193,6 +199,12 @@ class HostConfig(BaseModel):
     work_dirs: dict[str, str] | None = None
     shared_mounts: list[Mount] | None = None
     lane_env: dict[str, str] | None = None
+    # `owner/name` -> absolute path on this host of a bare, NON-SHALLOW mirror of that
+    # repo. A lane running that repo's job, and no other lane, gets it read-only as a git
+    # alternate, so `actions/checkout` downloads only what the mirror lacks. The host's
+    # owner creates and refreshes it; this service never fetches. ADR 0104.
+    # Per host only, like allowed_orgs: a path is a fact about one machine.
+    repo_mirrors: dict[str, str] = {}
     # Per-host so a lane host can run an image built without the Android SDK it is
     # not allowed to schedule anyway (see allowed_classes). The proxy denies IMAGES
     # and BUILD, so whatever is named here must already exist on that host or every
@@ -217,6 +229,19 @@ class HostConfig(BaseModel):
     # remote host in bind mode the trap is the sole cleanup and a killed lane leaks
     # its workspace forever. That leak filled powervaro-ci on 2026-08-09.
     work_dir_mode: str = "bind"
+
+    @field_validator("repo_mirrors")
+    @classmethod
+    def repo_mirrors_well_formed(cls, value: dict[str, str]) -> dict[str, str]:
+        for repo, path in value.items():
+            if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+                raise ValueError(f"repo_mirrors key must be 'owner/name', got {repo!r}")
+            if not path.startswith("/"):
+                raise ValueError(f"repo_mirrors path must be absolute, got {path!r}")
+        # Two repos on one path would show one repo's code to the other's jobs.
+        if len(set(value.values())) != len(value):
+            raise ValueError("repo_mirrors: each repo needs its own path")
+        return value
 
     @field_validator("work_dir_mode")
     @classmethod

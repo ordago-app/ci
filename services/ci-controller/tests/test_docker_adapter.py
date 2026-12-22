@@ -154,6 +154,40 @@ def test_bind_mode_sends_no_mounts_at_all(write_config) -> None:
     )
 
 
+def _kwargs_with_mirror(write_config, job_repo: str) -> dict:
+    host_config = (
+        ControllerConfig.load(write_config(VALID_CONFIG))
+        .resolved_hosts()["powerserver"]
+        .model_copy(update={"repo_mirrors": {"acme/app": "/srv/mirrors/app.git"}})
+    )
+    adapter, client, _ = _adapter(write_config, host_config=host_config)
+    job = QueuedJob(job_id=7, repo=job_repo, labels=["self-hosted"])
+    adapter.spawn(
+        AdmitDecision(job=job, class_name="light", ram_mb=700, needs_kvm=False),
+        registration_token="T",
+    )
+    return client.containers.run.call_args.kwargs
+
+
+def test_a_lane_gets_its_own_repos_mirror_read_only(write_config) -> None:
+    kwargs = _kwargs_with_mirror(write_config, "acme/app")
+    assert kwargs["volumes"]["/srv/mirrors/app.git"] == {
+        "bind": "/cache/repo-mirror.git",
+        "mode": "ro",
+    }
+    assert (
+        kwargs["environment"]["GIT_ALTERNATE_OBJECT_DIRECTORIES"]
+        == "/cache/repo-mirror.git/objects"
+    )
+
+
+def test_a_lane_never_sees_another_repos_mirror(write_config) -> None:
+    """A mirror can hold private code, and lanes of several orgs share a host."""
+    kwargs = _kwargs_with_mirror(write_config, "other/repo")
+    assert "/srv/mirrors/app.git" not in kwargs["volumes"]
+    assert "GIT_ALTERNATE_OBJECT_DIRECTORIES" not in kwargs["environment"]
+
+
 def test_spawn_uses_the_hosts_own_runner_image(write_config) -> None:
     """A lane host's image is not powerserver's, so spawn must not hardcode the latter.
 
