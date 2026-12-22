@@ -851,3 +851,16 @@ def test_cancel_queued_run_refuses_when_the_job_list_is_truncated() -> None:
 
     assert not GitHubAdapter(app_id="9", private_key_pem=TEST_KEY).cancel_queued_run("o/r", 5)
     assert not cancel.called
+
+
+@respx.mock
+def test_cancel_run_cancels_a_started_run() -> None:
+    """An idle-level run gives way while its job is running, so nothing is read first."""
+    _mock_token()
+    respx.post("https://api.github.com/repos/o/r/actions/runs/5/cancel").mock(
+        side_effect=[httpx.Response(202, json={}), httpx.Response(409, json={})]
+    )
+    adapter = GitHubAdapter(app_id="9", private_key_pem=TEST_KEY)
+
+    assert adapter.cancel_run("o/r", 5)
+    assert not adapter.cancel_run("o/r", 5), "409: already finished"

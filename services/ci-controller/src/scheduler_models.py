@@ -64,10 +64,17 @@ class PlanRequest(BaseModel):
     # mid-redeploy. The default is the safe side: an elastic host with no offer admits
     # nothing (admission.ram_budget_mb), it never falls back to its ceiling.
     ram_offers: dict[str, int] = {}
+    queue_complete: bool = True
 
 
 class PlanResponse(BaseModel):
     decisions: list[dict[str, Any]]
+
+
+class WaitingResponse(BaseModel):
+    """Host -> seconds the longest-waiting job has waited for a lane there."""
+
+    hosts: dict[str, float]
 
 
 class CommitRequest(BaseModel):

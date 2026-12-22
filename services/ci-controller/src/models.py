@@ -16,6 +16,11 @@ NO_ELIGIBLE_HOST = "no_eligible_host"
 # lane (`waits_for_lane`). Not a capacity verdict: the job would fit, but lanes go to heads
 # still likely to merge first (docs/decisions/0032).
 REVIEW_HELD = "review_held"
+# An `idle`-level job, while the pool is not idle (docs/decisions/0103). Like review_held
+# not a capacity verdict, and never a reason to reap or cancel anything for it.
+IDLE_HELD = "idle_held"
+# events.reason of the `cancel` that made a running `idle`-level lane give way.
+IDLE_YIELDED = "idle_yielded"
 
 _LANE_PRESSURE_GATES = frozenset({BUDGET_FULL, DISK_FULL, LANE_CEILING})
 # A defer binding one of these cannot be relieved by freeing a lane: freeing RAM or a lane

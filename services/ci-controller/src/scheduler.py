@@ -4,10 +4,11 @@ import time
 from collections.abc import Callable
 from typing import Protocol
 
-from src.admission import evaluate, ram_ceiling_mb
+from src.admission import evaluate, has_other_demand, idle_jobs, ram_ceiling_mb
 from src.config import ControllerConfig
 from src.holds import Hold, HoldBook
 from src.host_stats import HostStats
+from src.idle import PoolActivity
 from src.ledger import Ledger
 from src.models import AdmitDecision, Decision, QueuedJob, Reservation
 
@@ -27,6 +28,7 @@ class Scheduler(Protocol):
         *,
         review_sessions: int,
         ram_offers: dict[str, int],
+        queue_complete: bool = True,
     ) -> list[Decision]: ...
 
     def commit(
@@ -48,6 +50,8 @@ class Scheduler(Protocol):
 
     def holds(self) -> list[Hold]: ...
 
+    def waiting(self) -> dict[str, float]: ...
+
 
 class LocalScheduler:
     """In-process Scheduler. Behaviour-identical to the pre-split controller.
@@ -64,6 +68,7 @@ class LocalScheduler:
         self.config = config
         self.ledger = ledger
         self._holds = HoldBook(clock)
+        self._activity = PoolActivity(clock)
 
     def plan(
         self,
@@ -73,8 +78,21 @@ class LocalScheduler:
         *,
         review_sessions: int,
         ram_offers: dict[str, int],
+        queue_complete: bool = True,
     ) -> list[Decision]:
-        return evaluate(
+        """`queue_complete` is False when the dispatcher could not read a repo's queue:
+        work may be waiting there, so the pool does not count as idle."""
+        idle = idle_jobs(jobs, self.config)
+        held = self._holds.held_ram_mb()
+        quiet = self._activity.quiet_seconds(
+            busy=not queue_complete
+            or bool(self.ledger.reservations())
+            or review_sessions > 0
+            or bool(held)
+            or has_other_demand(jobs, idle, self.config)
+        )
+        rules = self.config.idle_admission
+        decisions = evaluate(
             jobs,
             self.ledger,
             self.config,
@@ -82,8 +100,11 @@ class LocalScheduler:
             healthy,
             review_sessions=review_sessions,
             ram_offers=ram_offers,
-            held_ram_mb=self._holds.held_ram_mb(),
+            held_ram_mb=held,
+            pool_idle=rules is not None and quiet >= rules.quiet_seconds,
         )
+        self._activity.note(decisions, idle)
+        return decisions
 
     def commit(
         self,
@@ -127,6 +148,10 @@ class LocalScheduler:
 
     def holds(self) -> list[Hold]:
         return self._holds.active()
+
+    def waiting(self) -> dict[str, float]:
+        """Host -> seconds the longest-waiting job has waited for it, idle jobs aside."""
+        return self._activity.waiting()
 
     def now(self) -> float:
         return self._holds.now()

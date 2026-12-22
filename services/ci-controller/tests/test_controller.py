@@ -1918,11 +1918,9 @@ def test_controller_admits_via_the_scheduler(make_controller, monkeypatch):
     calls: list[int] = []
     original = controller.scheduler.plan
 
-    def spy(jobs, host_stats, healthy, *, review_sessions, ram_offers):
+    def spy(jobs, *args, **kwargs):
         calls.append(len(jobs))
-        return original(
-            jobs, host_stats, healthy, review_sessions=review_sessions, ram_offers=ram_offers
-        )
+        return original(jobs, *args, **kwargs)
 
     monkeypatch.setattr(controller.scheduler, "plan", spy)
     controller.tick()

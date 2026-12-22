@@ -308,10 +308,15 @@ class GitHubAdapter:
                 MAX_JOBS_PAGES,
             )
             return False
+        return self.cancel_run(repo, run_id)
+
+    def cancel_run(self, repo: str, run_id: int) -> bool:
+        """Cancel a run whatever its jobs are doing; its `if: always()` steps still run.
+        False when GitHub says it can no longer be cancelled."""
         resp = self._repo_request(
             "POST", repo, f"{self._base_url}/repos/{repo}/actions/runs/{run_id}/cancel"
         )
-        # 409: the run left the cancellable states between the two calls.
+        # 409: the run already left the cancellable states.
         if resp.status_code == 409:
             return False
         resp.raise_for_status()

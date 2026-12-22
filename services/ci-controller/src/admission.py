@@ -11,6 +11,7 @@ from src.models import (
     BUDGET_FULL,
     DISK_FULL,
     HOST_PRESSURE,
+    IDLE_HELD,
     KVM_BUSY,
     LANE_CEILING,
     NO_ELIGIBLE_HOST,
@@ -199,19 +200,53 @@ def _review_rank(job: QueuedJob, class_name: str | None, config: ControllerConfi
     return 0
 
 
-_PRIORITY_RANK: dict[PriorityLevel, int] = {"urgent": 0, "high": 1, "normal": 2}
+_PRIORITY_RANK: dict[PriorityLevel, int] = {"urgent": 0, "high": 1, "normal": 2, "idle": 3}
 
 
 def job_priority(job: QueuedJob, class_name: str | None, config: ControllerConfig) -> PriorityLevel:
     """The level admission gives a job. Public so /status derives it the same way.
 
-    `normal` whatever the rules say for an unpinned job (GitHub could hand its lane to
+    Never above `normal`, whatever the rules say, for an unpinned job (GitHub could hand its lane to
     any job with the same labels, so putting it first would be a guess), for a fork's
     head (its author picks the names the rules match), and for a head the review
-    rejected, which must stay behind everything that can still merge."""
-    if not job.pinned or job.from_fork or job.review == REVIEW_CHANGES_REQUESTED:
-        return "normal"
-    return config.priority_for(job.repo, job.workflow, job.branch, class_name)
+    rejected, which must stay behind everything that can still merge. An `idle` rule still
+    holds them, and a fork's branch name cannot exempt it from one."""
+    return config.priority_for(
+        job.repo,
+        job.workflow,
+        None if job.from_fork else job.branch,
+        class_name,
+        may_promote=(job.pinned and not job.from_fork and job.review != REVIEW_CHANGES_REQUESTED),
+    )
+
+
+def idle_jobs(jobs: list[QueuedJob], config: ControllerConfig) -> set[int]:
+    """The ids of the jobs that wait for an idle pool."""
+    return {
+        job.job_id
+        for job in jobs
+        if job_priority(job, config.class_for(job.repo, job.labels), config) == "idle"
+    }
+
+
+def _may_take(host: HostConfig, job: QueuedJob, class_name: str) -> bool:
+    org = job.repo.split("/", 1)[0]
+    return class_name in (host.allowed_classes or []) and (
+        host.allowed_orgs is None or org in host.allowed_orgs
+    )
+
+
+def has_other_demand(jobs: list[QueuedJob], idle: set[int], config: ControllerConfig) -> bool:
+    """Whether any queued job outside `idle` could run on this pool. One no enabled host
+    takes is not demand: it would hold idle jobs for ever."""
+    hosts = [h for h in config.resolved_hosts().values() if h.enabled]
+    for job in jobs:
+        class_name = config.class_for(job.repo, job.labels)
+        if job.job_id in idle or class_name is None:
+            continue
+        if any(_may_take(host, job, class_name) for host in hosts):
+            return True
+    return False
 
 
 def _admission_order(
@@ -258,6 +293,7 @@ def evaluate(
     review_sessions: int = 0,
     ram_offers: dict[str, int] | None = None,
     held_ram_mb: dict[str, int] | None = None,
+    pool_idle: bool = False,
 ) -> list[Decision]:
     """Decide admit/defer per job, accumulating admissions within the batch.
 
@@ -286,6 +322,9 @@ def evaluate(
     `held_ram_mb` is the RAM active holds set aside per host (src/holds.py), charged
     like the review sessions above: it binds budget_full and shrinks headroom, so new
     lanes stop landing there. Lanes already running are untouched.
+
+    `pool_idle` lets `idle`-level jobs through to the capacity gates; without it they
+    defer `idle_held`.
     """
     states: dict[str, _HostState] = {}
     for name, host in config.resolved_hosts().items():
@@ -315,7 +354,9 @@ def evaluate(
     waiting = False
 
     for job, class_name, rank in _admission_order(jobs, config):
-        decision = _decide(job, class_name, rank, waiting, ledger, config, states, host_stats)
+        decision = _decide(
+            job, class_name, rank, waiting, ledger, config, states, host_stats, pool_idle
+        )
         decisions.append(decision)
         if (
             rank < _REJECTED_RANK
@@ -336,6 +377,7 @@ def _decide(
     config: ControllerConfig,
     states: dict[str, _HostState],
     host_stats: dict[str, HostStats] | None,
+    pool_idle: bool,
 ) -> Decision:
     """One job's verdict. An admission is charged to its host's state in place, so the
     next job in the batch sees the capacity this one took."""
@@ -356,6 +398,9 @@ def _decide(
     if not eligible:
         # Not a capacity verdict: no host would take this class however empty the fleet.
         return DeferDecision(job, (NO_ELIGIBLE_HOST,), class_name=class_name)
+
+    if not pool_idle and job_priority(job, class_name, config) == "idle":
+        return DeferDecision(job, (IDLE_HELD,), class_name=class_name)
 
     if rank == _REJECTED_RANK and waiting:
         return DeferDecision(job, (REVIEW_HELD,), class_name=class_name)

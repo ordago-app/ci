@@ -18,6 +18,7 @@ from src.ledger import Ledger
 from src.metrics import MetricsStore
 from src.models import (
     ALREADY_RUNNING,
+    IDLE_YIELDED,
     INFRA_FAILURE,
     LANE_LOST_UNATTRIBUTED,
     REVIEW_CHANGES_REQUESTED,
@@ -46,6 +47,10 @@ _REAP_BLOCK_EMIT_EVERY = 20
 # github-review unreachable: said at ERROR on the first failed tick and then every Nth
 # (5 min at the 5 s poll), so a long outage stays visible without one line per tick.
 _REVIEW_UNREACHABLE_LOG_EVERY = 60
+
+# A cancelled run keeps its lane while its `if: always()` steps run, which takes minutes.
+# A lane still there after this long is asked to give way again.
+_YIELD_RETRY_SECONDS = 600.0
 
 
 # /status hosts[...].unhealthy_reason. Null for a host taking lanes.
@@ -167,6 +172,10 @@ class Controller:
         # Consecutive failed health checks per host. Declaring a host lost REAPS every
         # lane it holds, so that verdict is debounced; skipping it for admission is not.
         self._unhealthy_ticks: dict[str, int] = {}
+        # Lanes of `idle`-level runs as last listed, each with its host, and when each was
+        # last asked to give way (docs/decisions/0103).
+        self._idle_lanes: list[tuple[str, LaneInfo]] = []
+        self._yield_asked: dict[str, float] = {}
         # Host -> epoch second until which it is kept out of admission because its
         # runner image is missing. Kept after the cooldown ends, until a spawn there
         # succeeds, so a re-test that fails again is not reported as a new outage.
@@ -368,6 +377,12 @@ class Controller:
                         max(prev[1], sampled[1]),
                     )
 
+        self._idle_lanes = [
+            (listed_on[lane_id], lane)
+            for lane_id, lane in running.items()
+            if lane.idle_run is not None
+        ]
+
         # Drop ledger entries whose lane is gone (frees budget); emit reap events.
         reservations = self.scheduler.lanes()
         for lane_id in {r.lane_id for r in reservations} - set(running):
@@ -544,11 +559,13 @@ class Controller:
     def tick(self) -> list[Decision]:
         self.reconcile()
         jobs: list[QueuedJob] = []
+        queue_complete = True
         for repo in self.config.repo_names():
             try:
                 jobs.extend(self.github.list_queued_jobs(repo))
             except Exception as exc:  # one bad repo must not kill the loop
                 log.warning("poll failed for %s: %s", repo, exc)
+                queue_complete = False
 
         # The controller can only read /proc for its OWN host — host_stats legitimately
         # has one entry. A missing entry for any other host means "no live stats", which
@@ -569,6 +586,7 @@ class Controller:
             self._healthy - self._image_missing_hosts(),
             review_sessions=self._count_review_sessions(),
             ram_offers=self._ram_offers,
+            queue_complete=queue_complete,
         )
         for decision in decisions:
             if isinstance(decision, AdmitDecision):
@@ -608,6 +626,7 @@ class Controller:
         self._track_queue_age(decisions)
         self._reap_idle_lanes(decisions)
         self._cancel_rejected_under_pressure(decisions)
+        self._yield_idle_lanes()
         return decisions
 
     def _with_review_state(self, jobs: list[QueuedJob]) -> list[QueuedJob]:
@@ -732,6 +751,59 @@ class Controller:
                     job_name=d.job.job_name,
                     workflow=d.job.workflow,
                 )
+
+    def _yield_idle_lanes(self) -> None:
+        """Cancel an `idle`-level run once another job has waited `yield_after_seconds` for
+        its host, unless it has run `finish_after_seconds` and is close to done.
+
+        The scheduler says how long jobs have waited, for every operator's jobs; the lane
+        and the credential to cancel its run are this dispatcher's own."""
+        live = {lane.lane_id for _, lane in self._idle_lanes}
+        self._yield_asked = {k: v for k, v in self._yield_asked.items() if k in live}
+        rules = self.config.idle_admission
+        if rules is None or not self._idle_lanes:
+            return
+        try:
+            waiting = self.scheduler.waiting()
+        except KeyError:
+            log.error("the scheduler predates /waiting: idle-level lanes will not give way")
+            return
+        now = _now()
+        for host, lane in self._idle_lanes:
+            waited = waiting.get(host, 0.0)
+            if lane.idle_run is None or waited < rules.yield_after_seconds:
+                continue
+            if lane.started_at is not None and now - lane.started_at >= rules.finish_after_seconds:
+                continue
+            asked = self._yield_asked.get(lane.lane_id)
+            if asked is not None and now - asked < _YIELD_RETRY_SECONDS:
+                continue
+            self._yield_asked[lane.lane_id] = now
+            repo, run_id = lane.idle_run
+            try:
+                cancelled = self.github.cancel_run(repo, run_id)
+            except Exception as exc:
+                log.error("cancelling idle-level run %s in %s failed: %s", run_id, repo, exc)
+                continue
+            if not cancelled:
+                continue
+            log.info(
+                "cancelled idle-level run %s in %s: another job has waited %.0fs for %s",
+                run_id,
+                repo,
+                waited,
+                host,
+            )
+            self._emit(
+                kind="cancel",
+                job_id=lane.job_id,
+                repo=repo,
+                class_name=lane.class_name,
+                lane_id=lane.lane_id,
+                reason=IDLE_YIELDED,
+                ts=now,
+                host=host,
+            )
 
     def _track_queue_age(self, decisions: list[Decision]) -> None:
         # First-seen wins: a job deferred on five consecutive ticks has been waiting since

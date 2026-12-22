@@ -18,6 +18,7 @@ from src.scheduler_models import (
     PlanRequest,
     PlanResponse,
     UpdateRequest,
+    WaitingResponse,
     decision_from_wire,
     decision_to_wire,
     hold_to_wire,
@@ -48,6 +49,7 @@ def create_scheduler_app(scheduler: LocalScheduler) -> FastAPI:
             healthy,
             review_sessions=req.review_sessions,
             ram_offers=req.ram_offers,
+            queue_complete=req.queue_complete,
         )
         return PlanResponse(decisions=[decision_to_wire(d) for d in decisions])
 
@@ -85,6 +87,10 @@ def create_scheduler_app(scheduler: LocalScheduler) -> FastAPI:
     @app.get("/lanes", response_model=LaneList)
     async def lanes() -> LaneList:
         return LaneList(lanes=[reservation_to_wire(r) for r in scheduler.lanes()])
+
+    @app.get("/waiting", response_model=WaitingResponse)
+    async def waiting() -> WaitingResponse:
+        return WaitingResponse(hosts=scheduler.waiting())
 
     @app.put("/holds/{name}", response_model=HoldWire)
     async def put_hold(name: HoldName, req: HoldRequest) -> HoldWire:

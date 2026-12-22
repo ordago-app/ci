@@ -86,39 +86,63 @@ class ReviewAdmission(BaseModel):
     session_ram_mb: int = Field(gt=0)
 
 
-PriorityLevel = Literal["urgent", "high", "normal"]
+class IdleAdmission(BaseModel):
+    """When `idle`-level jobs may start and when they give way (docs/decisions/0103).
+
+    `quiet_seconds`: how long the whole pool must have had no lane, review, hold or other
+    queued job before one starts. `yield_after_seconds`: how long another job may wait on
+    its host before its run is cancelled. `finish_after_seconds`: once it has run this
+    long it is let finish, so set it near the job's usual length."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    quiet_seconds: float = Field(gt=0)
+    yield_after_seconds: float = Field(gt=0)
+    finish_after_seconds: float = Field(gt=0)
+
+
+PriorityLevel = Literal["urgent", "high", "normal", "idle"]
+
+
+def _branch_in(branch: str | None, globs: list[str]) -> bool:
+    return branch is not None and any(fnmatchcase(branch, glob) for glob in globs)
 
 
 class PriorityRule(BaseModel):
-    """Which of a project's jobs go ahead of the rest (docs/decisions/0102).
+    """Which of a project's jobs go ahead of the rest (docs/decisions/0102), or wait for
+    an idle pool (`level: idle`, docs/decisions/0103).
 
     A job matches when its workflow name is in `workflows` AND its branch matches a
-    `branches` glob; an omitted list matches anything, but not both may be omitted.
-    `except_classes` carves job classes out. Unknown keys are refused: a misspelt
+    `branches` glob AND its class is in `classes`; an omitted list matches anything, but
+    not all may be omitted. `except_classes` and `except_branches` carve jobs out. Unknown keys are refused: a misspelt
     `branches` would otherwise silently widen the rule to every branch."""
 
     model_config = ConfigDict(extra="forbid")
 
-    level: Literal["urgent", "high"]
+    level: Literal["urgent", "high", "idle"]
     project: str
     workflows: list[str] = []
     branches: list[str] = []
+    classes: list[str] = []
     except_classes: list[str] = []
+    except_branches: list[str] = []
 
     @model_validator(mode="after")
     def _selects_something(self) -> PriorityRule:
-        if not self.workflows and not self.branches:
-            raise ValueError("a priority rule needs `workflows` or `branches`")
+        if not self.workflows and not self.branches and not self.classes:
+            raise ValueError("a priority rule needs `workflows`, `branches` or `classes`")
         return self
 
     def matches(self, workflow: str, branch: str | None, class_name: str) -> bool:
         if class_name in self.except_classes:
             return False
+        if self.classes and class_name not in self.classes:
+            return False
+        if _branch_in(branch, self.except_branches):
+            return False
         if self.workflows and workflow not in self.workflows:
             return False
-        return not self.branches or (
-            branch is not None and any(fnmatchcase(branch, glob) for glob in self.branches)
-        )
+        return not self.branches or _branch_in(branch, self.branches)
 
 
 class Mount(BaseModel):
@@ -274,6 +298,8 @@ class ControllerConfig(BaseModel):
     review_admission: ReviewAdmission
     # First match wins; no rules means every job is `normal`.
     priority_rules: list[PriorityRule] = []
+    # Required as soon as a rule says `level: idle`; there is no guessed default.
+    idle_admission: IdleAdmission | None = None
     # A lane that boots into an empty queue (its job was cancelled during the 20-30s boot)
     # holds its full reserve until some later job happens to match it. Reaping it trades
     # warm capacity for budget, so it is only worth doing when something is actually waiting.
@@ -336,11 +362,14 @@ class ControllerConfig(BaseModel):
         for rule in self.priority_rules:
             if rule.project not in projects:
                 raise ValueError(f"priority_rules references unknown project '{rule.project}'")
-            for class_name in rule.except_classes:
-                if class_name not in self.classes:
-                    raise ValueError(
-                        f"priority_rules.except_classes references unknown class '{class_name}'"
-                    )
+            for key, names in (("classes", rule.classes), ("except_classes", rule.except_classes)):
+                for class_name in names:
+                    if class_name not in self.classes:
+                        raise ValueError(
+                            f"priority_rules.{key} references unknown class '{class_name}'"
+                        )
+            if rule.level == "idle" and self.idle_admission is None:
+                raise ValueError("a `level: idle` priority rule needs `idle_admission`")
         session_host = self.review_admission.session_host
         if session_host not in (set(self.hosts) or {self.default_host}):
             raise ValueError(f"review_admission.session_host '{session_host}' is not a host")
@@ -406,13 +435,22 @@ class ControllerConfig(BaseModel):
         return None
 
     def priority_for(
-        self, repo: str, workflow: str, branch: str | None, class_name: str | None
+        self,
+        repo: str,
+        workflow: str,
+        branch: str | None,
+        class_name: str | None,
+        *,
+        may_promote: bool = True,
     ) -> PriorityLevel:
-        """The level of the first rule that matches, else `normal`."""
+        """The level of the first rule that matches, else `normal`. Without `may_promote`
+        only `idle` rules are read, so a job not trusted with priority still waits."""
         project = next((r.project for r in self.repos if r.repo == repo), None)
         if project is None or class_name is None:
             return "normal"
         for rule in self.priority_rules:
+            if rule.level != "idle" and not may_promote:
+                continue
             if rule.project == project and rule.matches(workflow, branch, class_name):
                 return rule.level
         return "normal"

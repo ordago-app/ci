@@ -11,6 +11,7 @@ import docker.errors
 from docker.errors import DockerException
 from docker.types import Mount as DockerMount
 
+from src.admission import job_priority
 from src.config import ControllerConfig, HostConfig
 from src.models import AdmitDecision
 
@@ -25,6 +26,10 @@ CLASS_LABEL = "com.homelab.ci-controller.class"
 # The lane's host, for the same reason: with more than one host the ledger must know
 # WHICH host's budget a re-adopted lane spends.
 HOST_LABEL = "com.homelab.ci-controller.host"
+# `owner/name/run_id` of an `idle`-level lane, i.e. the run to cancel when it has to give
+# way (ADR 0103). On the container for CLASS_LABEL's reason: a restart must not turn a lane
+# that yields into one that does not.
+IDLE_RUN_LABEL = "com.homelab.ci-controller.idle-run"
 # github-review stamps every review container with this label, valued with its
 # instance's name (services/github-review/src/providers/_agent_container.py). Counted by
 # the label's presence, so every instance on the host is in the ledger;
@@ -95,6 +100,13 @@ class LaneInfo:
     # restart while the lane kept running. None when the daemon's timestamp is missing
     # or unparseable — the caller renders "unknown", never a fabricated zero.
     started_at: float | None = None
+    # (repo, run id) of an `idle`-level lane; None for every other lane.
+    idle_run: tuple[str, int] | None = None
+
+
+def _idle_run(value: str | None) -> tuple[str, int] | None:
+    repo, _, run_id = (value or "").rpartition("/")
+    return (repo, int(run_id)) if repo and run_id.isdigit() else None
 
 
 def _docker_time(value: object) -> float | None:
@@ -221,6 +233,7 @@ class DockerAdapter:
                 JOB_LABEL: str(job.job_id),
                 CLASS_LABEL: decision.class_name,
                 HOST_LABEL: self._host,
+                **self._idle_label(decision),
             },
         }
         # Omitted entirely in bind mode, so powerserver's containers stay byte-identical
@@ -251,6 +264,14 @@ class DockerAdapter:
             raise
         return lane_id, container.id
 
+    def _idle_label(self, decision: AdmitDecision) -> dict[str, str]:
+        job = decision.job
+        # Unpinned, the lane may be running another run's job: cancelling this run would
+        # free nothing.
+        if not job.pinned or job_priority(job, decision.class_name, self._config) != "idle":
+            return {}
+        return {IDLE_RUN_LABEL: f"{job.repo}/{job.run_id}"}
+
     def list_lanes(self) -> list[LaneInfo]:
         containers = self._client.containers.list(filters={"label": LANE_LABEL})
         lanes: list[LaneInfo] = []
@@ -270,6 +291,7 @@ class DockerAdapter:
                         _docker_time(state.get("StartedAt"))
                         or _docker_time(container.attrs.get("Created"))
                     ),
+                    idle_run=_idle_run(labels.get(IDLE_RUN_LABEL)),
                 )
             )
         return lanes

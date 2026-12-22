@@ -1,6 +1,6 @@
 # 0102 — Priority levels order admission, and equal jobs go oldest first
 
-**Summary:** Pool config rules rank pinned jobs urgent, high or normal ahead of review rank and size; equal jobs go oldest first; priority never evicts a lane or holds capacity.
+**Summary:** Pool config rules rank pinned jobs urgent, high or normal ahead of review rank and size; equal jobs go oldest first; urgent and high never evict a lane or hold capacity.
 **Binds:** services/ci-controller/src/admission.py, services/ci-controller/src/config.py
 **Status:** accepted
 **Date:** 2026-12-16
@@ -35,7 +35,8 @@ was the newest 65 % of the time and the oldest 21 %.
    one, because its result cannot merge; while github-review is unreachable its state is
    unknown, so it does. A fork's head never gets one either: its author picks the branch
    and workflow names the rules match.
-4. **Priority evicts nothing and holds nothing.** A running lane finishes. A job that does
+4. **`urgent` and `high` evict nothing and hold nothing.** Every lane finishes except an
+   `idle`-level one, which gives way to any waiting job ([ADR 0103](0103-idle-level-jobs-yield.md)). A job that does
    not fit is passed over, and smaller jobs behind it may run.
 
 ## Rejected
@@ -43,7 +44,7 @@ was the newest 65 % of the time and the oldest 21 %.
 - **A label in `runs-on`.** Every workflow would carry pool policy, and the consumers' label
   checks refuse conditional labels, which a release PR and a feature PR of the same workflow
   would need.
-- **Pre-empting running lanes.** It discards work and records green jobs as failures.
+- **Pre-empting running lanes for a higher level.** It discards work and records green jobs as failures.
 - **Holding space for a big priority job.** ADR 0027 rejected this partly because GitHub
   could give the held space to another job; the run pin has since removed that reason,
   but the cost of idle RAM remains. Measure first:

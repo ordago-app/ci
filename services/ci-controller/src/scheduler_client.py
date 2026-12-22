@@ -73,6 +73,7 @@ class HttpScheduler:
         *,
         review_sessions: int,
         ram_offers: dict[str, int],
+        queue_complete: bool = True,
     ) -> list[Decision]:
         body = {
             "jobs": [asdict(j) for j in jobs],
@@ -80,6 +81,7 @@ class HttpScheduler:
             "healthy": sorted(healthy) if healthy is not None else None,
             "review_sessions": review_sessions,
             "ram_offers": ram_offers,
+            "queue_complete": queue_complete,
         }
         # A plan is a pure computation over state the scheduler already holds, so it is
         # safe to retry despite the verb.
@@ -124,3 +126,6 @@ class HttpScheduler:
     def holds(self) -> list[Hold]:
         data = self._request("GET", "/holds", retry=True).json()
         return [hold_from_wire(h) for h in data["holds"]]
+
+    def waiting(self) -> dict[str, float]:
+        return dict(self._request("GET", "/waiting", retry=True).json()["hosts"])

@@ -247,7 +247,7 @@ def test_no_rules_means_everything_is_normal(write_config) -> None:
     ("rule", "message"),
     [
         ("{level: urgent, project: nope, workflows: [X]}", "unknown project 'nope'"),
-        ("{level: urgent, project: homelab}", "needs `workflows` or `branches`"),
+        ("{level: urgent, project: homelab}", "needs `workflows`, `branches` or `classes`"),
         (
             "{level: high, project: homelab, workflows: [X], except_classes: [huge]}",
             "unknown class 'huge'",
