@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Path, Response
@@ -8,6 +9,7 @@ from src.host_stats import HostStats
 from src.models import AdmitDecision
 from src.scheduler import LocalScheduler
 from src.scheduler_models import (
+    ActivityWire,
     AdoptRequest,
     CommitRequest,
     HoldList,
@@ -48,6 +50,7 @@ def create_scheduler_app(scheduler: LocalScheduler) -> FastAPI:
             healthy,
             review_sessions=req.review_sessions,
             ram_offers=req.ram_offers,
+            queue_complete=req.queue_complete,
         )
         return PlanResponse(decisions=[decision_to_wire(d) for d in decisions])
 
@@ -85,6 +88,10 @@ def create_scheduler_app(scheduler: LocalScheduler) -> FastAPI:
     @app.get("/lanes", response_model=LaneList)
     async def lanes() -> LaneList:
         return LaneList(lanes=[reservation_to_wire(r) for r in scheduler.lanes()])
+
+    @app.get("/activity", response_model=ActivityWire)
+    async def activity() -> ActivityWire:
+        return ActivityWire(**asdict(scheduler.activity()))
 
     @app.put("/holds/{name}", response_model=HoldWire)
     async def put_hold(name: HoldName, req: HoldRequest) -> HoldWire:

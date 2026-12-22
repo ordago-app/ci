@@ -851,3 +851,31 @@ def test_cancel_queued_run_refuses_when_the_job_list_is_truncated() -> None:
 
     assert not GitHubAdapter(app_id="9", private_key_pem=TEST_KEY).cancel_queued_run("o/r", 5)
     assert not cancel.called
+
+
+@respx.mock
+def test_cancel_run_cancels_a_started_run_only_when_nothing_else_of_it_runs() -> None:
+    """GitHub cancels whole runs, so a sibling job on another runner protects this one."""
+    _mock_token()
+    respx.get("https://api.github.com/repos/o/r/actions/runs/5/jobs").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "total_count": 2,
+                "jobs": [
+                    {"id": 1, "status": "in_progress", "runner_name": "idle-lane"},
+                    {"id": 2, "status": "in_progress", "runner_name": "other"},
+                    {"id": 3, "status": "completed", "runner_name": "done"},
+                ],
+            },
+        )
+    )
+    cancel = respx.post("https://api.github.com/repos/o/r/actions/runs/5/cancel").mock(
+        side_effect=[httpx.Response(202, json={}), httpx.Response(409, json={})]
+    )
+    adapter = GitHubAdapter(app_id="9", private_key_pem=TEST_KEY)
+
+    assert not adapter.cancel_run("o/r", 5, only_on={"idle-lane"})
+    assert not cancel.called
+    assert adapter.cancel_run("o/r", 5, only_on={"idle-lane", "other"})
+    assert not adapter.cancel_run("o/r", 5, only_on={"idle-lane", "other"}), "409: over"

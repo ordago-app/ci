@@ -4,12 +4,27 @@ import time
 from collections.abc import Callable
 from typing import Protocol
 
-from src.admission import evaluate, ram_ceiling_mb
+from src.admission import (
+    evaluate,
+    has_other_demand,
+    hosts_that_could_fit,
+    idle_jobs,
+    ram_ceiling_mb,
+)
 from src.config import ControllerConfig
 from src.holds import Hold, HoldBook
 from src.host_stats import HostStats
+from src.idle import (
+    QUEUED_JOBS,
+    RAM_HOLD,
+    RUNNING_LANES,
+    RUNNING_REVIEWS,
+    UNREAD_QUEUE,
+    Activity,
+    PoolActivity,
+)
 from src.ledger import Ledger
-from src.models import AdmitDecision, Decision, QueuedJob, Reservation
+from src.models import AdmitDecision, Decision, DeferDecision, QueuedJob, Reservation
 
 
 class Scheduler(Protocol):
@@ -27,6 +42,7 @@ class Scheduler(Protocol):
         *,
         review_sessions: int,
         ram_offers: dict[str, int],
+        queue_complete: bool = False,
     ) -> list[Decision]: ...
 
     def commit(
@@ -48,6 +64,8 @@ class Scheduler(Protocol):
 
     def holds(self) -> list[Hold]: ...
 
+    def activity(self) -> Activity: ...
+
 
 class LocalScheduler:
     """In-process Scheduler. Behaviour-identical to the pre-split controller.
@@ -64,6 +82,7 @@ class LocalScheduler:
         self.config = config
         self.ledger = ledger
         self._holds = HoldBook(clock)
+        self._activity = PoolActivity(clock)
 
     def plan(
         self,
@@ -73,8 +92,22 @@ class LocalScheduler:
         *,
         review_sessions: int,
         ram_offers: dict[str, int],
+        queue_complete: bool = False,
     ) -> list[Decision]:
-        return evaluate(
+        """`queue_complete` says the dispatcher read every repo's queue. Without that, work
+        may be waiting unseen, so the pool does not count as idle."""
+        idle = idle_jobs(jobs, self.config)
+        held = self._holds.held_ram_mb()
+        quiet = self._activity.quiet_seconds(
+            self._busy_with(
+                queue_complete=queue_complete,
+                review_sessions=review_sessions,
+                held=bool(held),
+                demand=has_other_demand(jobs, idle, self.config, healthy),
+            )
+        )
+        rules = self.config.idle_admission
+        decisions = evaluate(
             jobs,
             self.ledger,
             self.config,
@@ -82,8 +115,32 @@ class LocalScheduler:
             healthy,
             review_sessions=review_sessions,
             ram_offers=ram_offers,
-            held_ram_mb=self._holds.held_ram_mb(),
+            held_ram_mb=held,
+            pool_idle=rules is not None and quiet >= rules.quiet_seconds,
         )
+        self._activity.note(
+            [
+                (d.job, hosts_that_could_fit(d, self.config, ram_offers, review_sessions, held))
+                for d in decisions
+                if isinstance(d, DeferDecision) and d.job.job_id not in idle
+            ],
+            planned={job.job_id for job in jobs},
+        )
+        return decisions
+
+    def _busy_with(
+        self, *, queue_complete: bool, review_sessions: int, held: bool, demand: bool
+    ) -> str | None:
+        """What keeps the pool from counting as idle, or None."""
+        if not queue_complete:
+            return UNREAD_QUEUE
+        if self.ledger.reservations():
+            return RUNNING_LANES
+        if demand:
+            return QUEUED_JOBS
+        if review_sessions > 0:
+            return RUNNING_REVIEWS
+        return RAM_HOLD if held else None
 
     def commit(
         self,
@@ -127,6 +184,9 @@ class LocalScheduler:
 
     def holds(self) -> list[Hold]:
         return self._holds.active()
+
+    def activity(self) -> Activity:
+        return self._activity.read()
 
     def now(self) -> float:
         return self._holds.now()

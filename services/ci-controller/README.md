@@ -79,27 +79,50 @@ per-head review state is read.
 ## Admission order
 
 See [ADR 0102](../../docs/decisions/0102-priority-levels-order-admission.md). Every tick
-the queue is ordered by priority level (`urgent`, `high`, `normal`), then review rank
-(next section), then reserve (largest first), then age (oldest first). Each job in turn
+the queue is ordered by priority level (`urgent`, `high`, `normal`, `idle`), then review
+rank (see below), then reserve (largest first), then age (oldest first). Each job in turn
 is offered the hosts.
 
 ```yaml
 priority_rules:            # the first matching rule wins
-  - level: urgent          # urgent | high; everything unmatched is normal
+  - level: urgent          # urgent | high | idle; everything unmatched is normal
     project: my-app        # a slug from repos:
     workflows: [Deploy]    # the workflow's `name:`
   - level: high
     project: my-app
     branches: ["release/*"]       # globs on the run's head branch
-    except_classes: [emulator]    # classes the rule leaves at normal
+    except_classes: [emulator]    # classes the rule does not cover
+  - level: idle
+    project: my-app
+    classes: [emulator]
+    except_branches: ["release/*"]
 ```
 
-A job must match both `workflows` and `branches` when a rule gives both. Only jobs pinned
-to their run get a level; a fork's head or one with changes requested does not. Priority only
-orders: it evicts no lane and holds no capacity back, so a job needing most of a host can
-still wait while smaller ones run. Workflow names are matched as text, so renaming a
-workflow silently drops its priority. `deferred[].priority` in `/status` shows each
-waiting job's level, null where the defer names no class.
+A job must match every one of `workflows`, `branches` and `classes` that a rule gives.
+Only jobs pinned to their run get `urgent` or `high`; a fork's head or one with changes
+requested does not. Those levels only order: they evict no lane and hold no capacity back,
+so a job needing most of a host can still wait while smaller ones run. Workflow names are
+matched as text, so renaming a workflow silently drops its priority.
+`deferred[].priority` in `/status` shows each waiting job's level, null where the defer
+names no class.
+
+### Jobs that wait for an idle pool
+
+See [ADR 0103](../../docs/decisions/0103-idle-level-jobs-yield.md). `level: idle` needs:
+
+```yaml
+idle_admission:
+  quiet_seconds: 900          # whole pool quiet this long before one starts
+  yield_after_seconds: 600    # another job waited this long for its host: cancel the run
+  finish_after_seconds: 12600 # running this long already: let it finish
+```
+
+Quiet means no lane on any host, no other queued job the pool could run, no review
+container and no RAM hold. Until then the job defers `idle_held`; a scheduler restart
+starts the clock again. `/status` says how long the pool has been quiet (`quiet_seconds`)
+and what last made it busy (`last_busy_with`). Only point an idle rule at workflows whose
+every job may be cancelled: GitHub cancels whole runs. A run that gave way is not requeued (`cancel` event, reason
+`idle_yielded`); it needs the runner App's Actions: write.
 
 ## Review-aware admission
 

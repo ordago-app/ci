@@ -64,10 +64,19 @@ class PlanRequest(BaseModel):
     # mid-redeploy. The default is the safe side: an elastic host with no offer admits
     # nothing (admission.ram_budget_mb), it never falls back to its ceiling.
     ram_offers: dict[str, int] = {}
+    # Absent from an older dispatcher, which cannot say its queue read failed and whose
+    # lanes never give way: False keeps its idle-level jobs held.
+    queue_complete: bool = False
 
 
 class PlanResponse(BaseModel):
     decisions: list[dict[str, Any]]
+
+
+class ActivityWire(BaseModel):
+    waiting: dict[str, float]
+    quiet_seconds: float
+    busy_with: str | None
 
 
 class CommitRequest(BaseModel):

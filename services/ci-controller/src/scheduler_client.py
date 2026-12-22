@@ -9,6 +9,7 @@ import httpx
 
 from src.holds import Hold
 from src.host_stats import HostStats
+from src.idle import Activity
 from src.models import AdmitDecision, Decision, QueuedJob, Reservation
 from src.scheduler_models import (
     decision_from_wire,
@@ -73,6 +74,7 @@ class HttpScheduler:
         *,
         review_sessions: int,
         ram_offers: dict[str, int],
+        queue_complete: bool = False,
     ) -> list[Decision]:
         body = {
             "jobs": [asdict(j) for j in jobs],
@@ -80,9 +82,10 @@ class HttpScheduler:
             "healthy": sorted(healthy) if healthy is not None else None,
             "review_sessions": review_sessions,
             "ram_offers": ram_offers,
+            "queue_complete": queue_complete,
         }
-        # A plan is a pure computation over state the scheduler already holds, so it is
-        # safe to retry despite the verb.
+        # A plan reserves nothing, and planning the same queue twice only repeats what the
+        # first recorded about it (src/idle.py), so it is safe to retry despite the verb.
         data = self._request("POST", "/plan", json=body, retry=True).json()
         return [decision_from_wire(d) for d in data["decisions"]]
 
@@ -124,3 +127,11 @@ class HttpScheduler:
     def holds(self) -> list[Hold]:
         data = self._request("GET", "/holds", retry=True).json()
         return [hold_from_wire(h) for h in data["holds"]]
+
+    def activity(self) -> Activity:
+        data = self._request("GET", "/activity", retry=True).json()
+        return Activity(
+            waiting=data["waiting"],
+            quiet_seconds=data["quiet_seconds"],
+            busy_with=data["busy_with"],
+        )

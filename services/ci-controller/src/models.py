@@ -16,6 +16,11 @@ NO_ELIGIBLE_HOST = "no_eligible_host"
 # lane (`waits_for_lane`). Not a capacity verdict: the job would fit, but lanes go to heads
 # still likely to merge first (docs/decisions/0032).
 REVIEW_HELD = "review_held"
+# An `idle`-level job, while the pool is not idle (docs/decisions/0103). Like review_held
+# not a capacity verdict, and never a reason to reap or cancel anything for it.
+IDLE_HELD = "idle_held"
+# events.reason of the `cancel` that made a running `idle`-level lane give way.
+IDLE_YIELDED = "idle_yielded"
 
 _LANE_PRESSURE_GATES = frozenset({BUDGET_FULL, DISK_FULL, LANE_CEILING})
 # A defer binding one of these cannot be relieved by freeing a lane: freeing RAM or a lane
@@ -167,9 +172,10 @@ class DeferDecision:
     reasons: tuple[str, ...]
     # The host whose gates `reasons` describes: the closest host, i.e. the one that came
     # nearest to admitting. None only when no host was evaluated at all (already_running,
-    # not_allowlisted, no_eligible_host, review_held) — those are not capacity verdicts and
-    # belong to no host. Recording it is what makes ci_bench's per-host binding-gate table work;
-    # with it always NULL that report section could never contain a real controller row.
+    # not_allowlisted, no_eligible_host, review_held, idle_held) — those are not capacity
+    # verdicts and belong to no host. Recording it is what makes ci_bench's per-host
+    # binding-gate table work; with it always NULL that report section could never
+    # contain a real controller row.
     host: str | None = None
     # The class this job would run as. None only for already_running (the class belongs to
     # the lane, not to this decision) and not_allowlisted (no mapped label, so there is no

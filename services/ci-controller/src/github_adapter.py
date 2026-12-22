@@ -272,7 +272,7 @@ class GitHubAdapter:
         GitHub cancels runs, not single jobs, so "cancel its queued jobs, never a running
         one" is "cancel the run while no job of it is in progress". The run's own status
         cannot answer that: GitHub can report a run `queued` while one of its jobs is
-        already `in_progress`. So every job is read, and a listing cut short at
+        already `in_progress`. So `cancel_run` reads every job, and a listing cut short at
         MAX_JOBS_PAGES refuses rather than guesses. What remains is the window between
         this read and the cancel; the caller narrows it by never cancelling a run it
         holds a lane for."""
@@ -282,6 +282,12 @@ class GitHubAdapter:
         resp.raise_for_status()
         if resp.json().get("status") not in WAITING_RUN_STATUSES:
             return False
+        return self.cancel_run(repo, run_id, only_on=set())
+
+    def cancel_run(self, repo: str, run_id: int, *, only_on: set[str]) -> bool:
+        """Cancel a run unless a job is in progress on a runner not named here. False when
+        it was left alone, or GitHub says it can no longer be cancelled. Its `if: always()`
+        steps still run."""
         for page in range(1, MAX_JOBS_PAGES + 1):
             jobs_resp = self._repo_request(
                 "GET",
@@ -292,7 +298,10 @@ class GitHubAdapter:
             jobs_resp.raise_for_status()
             body = jobs_resp.json()
             batch = body.get("jobs", [])
-            if any(job.get("status") == "in_progress" for job in batch):
+            if any(
+                job.get("status") == "in_progress" and job.get("runner_name") not in only_on
+                for job in batch
+            ):
                 return False
             total = body.get("total_count")
             if len(batch) < JOBS_PAGE_SIZE or (
@@ -311,7 +320,7 @@ class GitHubAdapter:
         resp = self._repo_request(
             "POST", repo, f"{self._base_url}/repos/{repo}/actions/runs/{run_id}/cancel"
         )
-        # 409: the run left the cancellable states between the two calls.
+        # 409: the run already left the cancellable states.
         if resp.status_code == 409:
             return False
         resp.raise_for_status()
