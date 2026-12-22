@@ -77,11 +77,36 @@
       ci_image_tag must be the full commit SHA this collection is pinned to. A branch,
       a short SHA or `latest` would let the image move without the owner choosing it.
 
-- name: The lane runner image is present
-  community.docker.docker_image:
-    name: "{{ ci_lane_runner_image }}"
-    source: pull
-    state: present
+# The prune timer (below) is paused for the pull: docker's prune deletes the layers of
+# a pull still in flight, and a pull takes about 10 of the timer's 15 minutes
+# (2026-12-22: two pulls in a row died with "failed commit on ref"). A host being
+# provisioned for the first time has no timer yet.
+- name: Whether the prune timer is installed yet
+  ansible.builtin.stat:
+    path: /etc/systemd/system/ci-lane-prune-workdirs.timer
+  register: ci_lane_host_prune_timer
+
+- name: Pull the lane runner image with the prune timer paused
+  block:
+    - name: Prune timer paused
+      ansible.builtin.systemd:
+        name: ci-lane-prune-workdirs.timer
+        state: stopped
+      changed_when: false
+      when: ci_lane_host_prune_timer.stat.exists
+
+    - name: The lane runner image is present
+      community.docker.docker_image:
+        name: "{{ ci_lane_runner_image }}"
+        source: pull
+        state: present
+  always:
+    - name: Prune timer running again
+      ansible.builtin.systemd:
+        name: ci-lane-prune-workdirs.timer
+        state: started
+      changed_when: false
+      when: ci_lane_host_prune_timer.stat.exists
 
 # ── The scoped socket proxy ──
 # No bind address is computed any more. The proxy shares the fabric sidecar's
